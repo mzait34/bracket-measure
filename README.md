@@ -1,4 +1,15 @@
-# Bracket Measure (web, iPhone Safari / Android Chrome)
+# Bracket AI + Bracket Measure (web, iPhone Safari / Android Chrome)
+
+## Bracket AI (index.html) - no marker
+Open the page, Start camera (or Try a sample photo). An on-device AI model (YOLO11n-seg trained on the Dentalai intraoral
+dataset, run with onnxruntime-web) outlines every tooth, decides upper/lower, finds incisal edge, gingival margin, mesial and
+distal of each crown and places the bracket (default middle/middle = 50 % of the crown). Tap a tooth for details. Values are
+proportional (% of the crown); if a printed marker happens to be in view, approximate mm are added.
+Training: `web/train/` (convert.py -> train.py -> export.py). Tests: `node web/test/toothseg.test.js`,
+`python web/train/ref.py <pt> samples/frontal.jpg ref.json && node web/test/run_ai_e2e.js ref.json`.
+The marker-based tools below are now on `measure.html`.
+
+# Bracket Measure (manual, marker-based)
 
 Live camera, no freezing. A printed ArUco marker of known size is tracked every frame; landmarks are stored in the
 marker's plane (mm), so they stay pinned to the tooth while the phone moves. Pure static files, no build step.
