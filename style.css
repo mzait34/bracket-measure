@@ -26,3 +26,4 @@ button{font:inherit;color:#fff;border:0;cursor:pointer}
 #demoBtn{background:#333;padding:10px 20px;border-radius:12px}
 #auto{font-size:14px;font-weight:800;letter-spacing:.04em}
 #auto.armed{background:#2f7bff}
+#torch.on{background:#ffd24d;color:#000}

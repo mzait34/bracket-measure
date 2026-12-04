@@ -30,7 +30,7 @@
     $('err').textContent = '';
     try {
       const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
-      video.srcObject = st; await video.play(); S.demo = null; begin();
+      video.srcObject = st; await video.play(); S.demo = null; begin(); setupTorch(st);
     } catch (e) { $('err').textContent = 'Camera error: ' + (e && e.message || e) + '. Allow camera access (HTTPS required).'; }
   }
   function startDemo() {
@@ -38,6 +38,23 @@
     img.onload = () => { S.demo = img; begin(); };
     img.src = 'samples/frontal.jpg';
   }
+  // ---------- flash (torch) ----------
+  let torchOn = false, torchTrack = null;
+  function setupTorch(stream) {
+    torchTrack = stream.getVideoTracks()[0];
+    const caps = torchTrack && torchTrack.getCapabilities ? torchTrack.getCapabilities() : {};
+    $('torch').hidden = false;                              // shown always on camera; tells the user if the phone refuses
+    $('torch').dataset.supported = caps && 'torch' in caps ? '1' : '0';
+  }
+  $('torch').addEventListener('click', async () => {
+    if (!torchTrack) return;
+    try {
+      await torchTrack.applyConstraints({ advanced: [{ torch: !torchOn }] });
+      torchOn = !torchOn; $('torch').classList.toggle('on', torchOn);
+    } catch (e) {
+      $('err').textContent = ''; $('hint').textContent = 'This phone/browser does not allow the flash from a web page. Use room light or a lamp.';
+    }
+  });
   function begin() { $('start').hidden = true; S.running = true; requestAnimationFrame(loop); }
   $('startBtn').addEventListener('click', startCamera);
   $('demoBtn').addEventListener('click', startDemo);
@@ -68,7 +85,7 @@
       const r = await ToothSeg.detect(session, scratch, sw, sh, { size: 512, conf: parseFloat($('conf').value) || 0.4 });
       if (shown.width !== sw || shown.height !== sh) { shown.width = sw; shown.height = sh; }
       shctx.drawImage(scratch, 0, 0);                         // show exactly the analysed frame with its overlay
-      teeth = stabilise(teeth, r.teeth); lastMs = r.ms; planAll(); findScale(sw, sh); checkBrackets(sw, sh);
+      teeth = stabilise(teeth, r.teeth.filter(t => t.upper)); lastMs = r.ms; planAll(); findScale(sw, sh); checkBrackets(sw, sh);   // upper arch only
       if (selected >= teeth.length) selected = -1;
     } catch (e) { $('err').textContent = String(e && e.message || e); }
     busy = false;
@@ -103,7 +120,7 @@
     const img = shctx.getImageData(0, 0, sw, sh), tol = parseFloat($('tolMm').value) || 0.5;
     teeth.forEach(t => {
       t.real = null; t.off = null; t.good = null;
-      const s = scales[t.upper ? 'upper' : 'lower'], sp = sprFor(t);
+      const s = scales.upper, sp = sprFor(t);
       if (!s || !sp || t.clipped) return;
       const tm = template(sp, s, t);
       const d = BracketCheck.matchBracket(img, t, tm);
@@ -169,7 +186,9 @@
       ctx.globalAlpha = t.real ? 0.35 : 0.75; ctx.drawImage(sp.img, -w / 2, -h / 2);
       ctx.globalAlpha = 1; ctx.lineWidth = 3 / k; ctx.strokeStyle = color; ctx.strokeRect(-w / 2, -h / 2, w, h);
       ctx.restore();
-    } else {                                                  // no STL for this tooth type: simple pad
+    } else if (!sp) {                                         // premolars/molars: no bracket planned
+      return;
+    } else {                                                  // scale not known yet: simple pad
       const w = 0.35 * t.m.width, hh = Math.min(0.25 * t.m.height, w), u = t.m.u, r = t.m.r, p = t.bracket;
       const q = [[-w / 2, -hh / 2], [w / 2, -hh / 2], [w / 2, hh / 2], [-w / 2, hh / 2]].map(([a2, c]) => toScreen([p[0] + r[0] * a2 + u[0] * c, p[1] + r[1] * a2 + u[1] * c]));
       ctx.beginPath(); q.forEach((p2, j) => j ? ctx.lineTo(p2[0], p2[1]) : ctx.moveTo(p2[0], p2[1])); ctx.closePath();
