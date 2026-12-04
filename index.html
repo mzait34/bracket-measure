@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
 <title>Bracket AI</title>
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 <canvas id="view"></canvas>
@@ -37,6 +37,9 @@
     <select id="vKey"><option value="incisal">Incisal third</option><option value="middle" selected>Middle</option><option value="gingival">Gingival third</option></select></label>
   <label>Bracket horizontal position
     <select id="hKey"><option value="mesial">Mesial</option><option value="middle" selected>Middle</option><option value="distal">Distal</option></select></label>
+  <label>This patient's upper central incisor width (mm) - measure once with a caliper
+    <input id="centralMm" type="number" min="5" max="12" step="0.1" value="8.5"></label>
+  <label style="display:flex;gap:8px;align-items:center"><input id="showMeasure" type="checkbox" checked style="width:auto;margin:0"> Show measurements on the teeth</label>
   <label>Detection confidence
     <input id="conf" type="number" min="0.1" max="0.9" step="0.05" value="0.4"></label>
   <label style="display:flex;gap:8px;align-items:center"><input id="showOutline" type="checkbox" checked style="width:auto;margin:0"> Show tooth outlines</label>
@@ -45,7 +48,7 @@
     <input id="tolMm" type="number" min="0.1" max="2" step="0.1" value="0.5"></label>
   <label>Marker size if a printed marker is in view (mm, optional, for mm values)
     <input id="markerMm" type="number" min="3" max="200" step="0.1" value="20"></label>
-  <p class="small">Version 12.</p>
+  <p class="small">Version 13.</p>
   <p class="small">Model trained on the Dentalai dataset (CC BY 4.0). Results are a planning aid; check every bracket.</p>
 </details>
 
@@ -56,12 +59,12 @@
   <button id="shot" class="round" aria-label="Save photo" hidden>📸</button>
 </div>
 
-<script src="vendor/cv.js?v=12"></script>
-<script src="vendor/aruco.js?v=12"></script>
-<script src="vendor/ort/ort.wasm.min.js?v=12"></script>
-<script src="tooth.js?v=12"></script>
-<script src="toothseg.js?v=12"></script>
-<script src="bracketcheck.js?v=12"></script>
-<script src="ai.js?v=12"></script>
+<script src="vendor/cv.js?v=13"></script>
+<script src="vendor/aruco.js?v=13"></script>
+<script src="vendor/ort/ort.wasm.min.js?v=13"></script>
+<script src="tooth.js?v=13"></script>
+<script src="toothseg.js?v=13"></script>
+<script src="bracketcheck.js?v=13"></script>
+<script src="ai.js?v=13"></script>
 </body>
 </html>

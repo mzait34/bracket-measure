@@ -32,7 +32,8 @@
   /** px per mm for each arch from its central incisors (null if they were not found). */
   // Widths are not hidden by the lip (only heights are), so clipped crowns are fine here.
   const WIDTH_MM = { upper: { central: 8.5, lateral: 6.5, canine: 7.5 }, lower: { central: 5.4, lateral: 5.9, canine: 6.9 } };
-  function archScale(teeth) {
+  function archScale(teeth, centralMm) {
+    if (centralMm) WIDTH_MM.upper.central = centralMm;
     const out = {};
     ['upper', 'lower'].forEach(a => {
       for (const type of ['central', 'lateral', 'canine']) {             // best reference first
@@ -174,7 +175,7 @@
     return { v, h: hr * (tooth.side || 1) };                                // positive h = away from the midline = distal
   }
 
-  const api = { typeTeeth, archScale, detectBracket, matchBracket, offsetMm, CENTRAL_MM };
+  const api = { WIDTH_MM, typeTeeth, archScale, detectBracket, matchBracket, offsetMm, CENTRAL_MM };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.BracketCheck = api;
 })(typeof window !== 'undefined' ? window : globalThis);
