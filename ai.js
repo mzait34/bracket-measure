@@ -15,14 +15,14 @@
 
   // ---------- bracket sprites (rendered from the STL files, see train/stl_to_sprite.py) ----------
   const SPR = {};
-  fetch('brackets/brackets.json?v=10').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
+  fetch('brackets/brackets.json?v=11').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
     const im = new Image(); im.onload = () => { SPR[k] = { img: im, ...m }; }; im.src = m.png;
   })).catch(() => {});
   let scales = {};
   const sprFor = t => SPR[t.type] || null;
 
   // ---------- model ----------
-  ToothSeg.load('models/tooth-seg.onnx?v=10').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
+  ToothSeg.load('models/tooth-seg.onnx?v=11').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
     .catch(e => { $('load').textContent = 'Could not load the AI model: ' + (e && e.message || e); });
 
   // ---------- sources ----------
@@ -32,12 +32,12 @@
     try {
       if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());
       const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
-      video.srcObject = st; await video.play(); S.demo = null; teeth = []; if (!S.running) begin(); setupTorch(st); $('flip').hidden = false;
+      video.srcObject = st; await video.play(); S.demo = null; teeth = []; if (!S.running) begin(); setupTorch(st); $('flip').hidden = false; $('shot').hidden = false; S.mirror = facing === 'user';
     } catch (e) { $('err').textContent = 'Camera error: ' + (e && e.message || e) + '. Allow camera access (HTTPS required).'; }
   }
   function startDemo() {
     const img = new Image();
-    img.onload = () => { S.demo = img; begin(); };
+    img.onload = () => { S.demo = img; S.mirror = false; $('shot').hidden = false; begin(); };
     img.src = 'samples/frontal.jpg';
   }
   // ---------- flash (torch) ----------
@@ -66,7 +66,8 @@
   let noteUntil = 0;
   function note(t) { $('hint').textContent = t; noteUntil = performance.now() + 4000; }
   function begin() { $('start').hidden = true; S.running = true; requestAnimationFrame(loop); }
-  $('startBtn').addEventListener('click', startCamera);
+  $('startBtn').addEventListener('click', () => { facing = 'environment'; startCamera(); });
+  $('selfieBtn').addEventListener('click', () => { facing = 'user'; startCamera(); });
   $('demoBtn').addEventListener('click', startDemo);
 
   const src = () => S.demo || video;
@@ -81,8 +82,8 @@
     S.s = (S.demo ? Math.min : Math.max)(cw / S.sw, ch / S.sh);
     S.ox = (cw - S.sw * S.s) / 2; S.oy = (ch - S.sh * S.s) / 2;
   }
-  const toScreen = p => [p[0] * S.s + S.ox, p[1] * S.s + S.oy];
-  const toSrc = (x, y) => [(x - S.ox) / S.s, (y - S.oy) / S.s];
+  const toScreen = p => { const x = p[0] * S.s + S.ox, y = p[1] * S.s + S.oy; return [S.mirror ? S.cw - x : x, y]; };
+  const toSrc = (x, y) => [((S.mirror ? S.cw - x : x) - S.ox) / S.s, (y - S.oy) / S.s];
 
   // ---------- detection ----------
   let demoDone = null, lastEnd = 0;
@@ -175,7 +176,9 @@
   function draw() {
     ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, S.cw, S.ch);
+    if (S.mirror) { ctx.save(); ctx.translate(S.cw, 0); ctx.scale(-1, 1); }
     ctx.drawImage(shown.width ? shown : src(), S.ox, S.oy, S.sw * S.s, S.sh * S.s);
+    if (S.mirror) ctx.restore();
     teeth.forEach((t, i) => {
       const sel = i === selected;
       if (($('showOutline').checked || sel) && t.outline.length > 2) {
@@ -199,7 +202,8 @@
       const u = t.su, side = t.side || 1, dv = [t.sr[0] * side, t.sr[1] * side];   // slot parallel to the incisal edge; sprite up -> gingival
       const k = s * S.s / sp.pxPerMm, w = sp.img.width, h = sp.img.height, D = S.dpr;
       ctx.save();
-      ctx.setTransform(D * dv[0] * k, D * dv[1] * k, -D * u[0] * k, -D * u[1] * k, D * b[0], D * b[1]);
+      const mx = S.mirror ? -1 : 1;                           // mirror the sprite axes on the selfie view
+      ctx.setTransform(D * mx * dv[0] * k, D * dv[1] * k, -D * mx * u[0] * k, -D * u[1] * k, D * b[0], D * b[1]);
       ctx.globalAlpha = t.real ? 0.35 : 0.75; ctx.drawImage(sp.img, -w / 2, -h / 2);
       ctx.globalAlpha = 1; ctx.lineWidth = 3 / k; ctx.strokeStyle = color; ctx.strokeRect(-w / 2, -h / 2, w, h);
       ctx.restore();
@@ -265,6 +269,18 @@
     const p = toSrc(e.clientX, e.clientY); let best = -1, bd = Infinity;
     teeth.forEach((t, i) => { const [x0, y0, x1, y1] = t.box; if (p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1) { const d = Math.hypot(p[0] - t.bracket[0], p[1] - t.bracket[1]); if (d < bd) { bd = d; best = i; } } });
     selected = best; showInfo(); status();
+  });
+  $('shot').addEventListener('click', () => {
+    canvas.toBlob(async blob => {
+      if (!blob) return;
+      const name = 'bracket-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.png';
+      const file = new File([blob], name, { type: 'image/png' });
+      try {
+        if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Bracket AI' }); return; }
+      } catch (e) { if (e && e.name === 'AbortError') return; }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      note('Photo saved.');
+    }, 'image/png');
   });
   $('hold').addEventListener('click', () => { held = !held; $('hold').textContent = held ? '▶' : '⏸'; status(); });
 
