@@ -160,8 +160,9 @@
   /** Offset of the detected bracket from the target, in mm along the tooth axes (+v = gingival, +h = distal). */
   function offsetMm(tooth, center, pxPerMm) {
     const d = [center[0] - tooth.bracket[0], center[1] - tooth.bracket[1]];
-    const v = (d[0] * tooth.m.u[0] + d[1] * tooth.m.u[1]) / pxPerMm;
-    const hr = (d[0] * tooth.m.r[0] + d[1] * tooth.m.r[1]) / pxPerMm;     // r points to screen right
+    const U = tooth.su || tooth.m.u, Rr = tooth.sr || tooth.m.r;          // slot frame (parallel to the incisal edge)
+    const v = (d[0] * U[0] + d[1] * U[1]) / pxPerMm;
+    const hr = (d[0] * Rr[0] + d[1] * Rr[1]) / pxPerMm;                   // r points to screen right
     return { v, h: hr * (tooth.side || 1) };                                // positive h = away from the midline = distal
   }
 

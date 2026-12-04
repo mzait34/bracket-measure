@@ -88,8 +88,19 @@
       if (S[k] > smax - 1.5) { tr += T[k]; trn++; }
     }
     const P = (t, s) => [cx + u[0] * t + r[0] * s, cy + u[1] * t + r[1] * s];
+    // incisal-edge direction: principal axis of the outline points in the incisal 15 % of the crown (central 70 %)
+    let inc = r.slice();
+    { const span = tmax - tmin, sw = smax - smin; let n2 = 0, mx = 0, my = 0; const pts = [];
+      for (let k = 0; k < ne; k++) if (T[k] <= tmin + 0.15 * span && Math.abs(S[k] - sMid) < 0.35 * sw) { pts.push(E[k]); mx += E[k][0]; my += E[k][1]; n2++; }
+      if (n2 >= 6) {
+        mx /= n2; my /= n2; let a2 = 0, b2 = 0, c2 = 0;
+        pts.forEach(p => { const dx = p[0] - mx, dy = p[1] - my; a2 += dx * dx; b2 += dy * dy; c2 += dx * dy; });
+        const th2 = 0.5 * Math.atan2(2 * c2, a2 - b2); let d = [Math.cos(th2), Math.sin(th2)];
+        if (d[0] * r[0] + d[1] * r[1] < 0) d = [-d[0], -d[1]];
+        if (d[0] * r[0] + d[1] * r[1] > Math.cos(30 * Math.PI / 180)) inc = d;   // ignore implausible tilts (> 30 deg)
+      } }
     const pad = E === px ? 0.5 : 0;
-    return { centroid: [cx, cy], u, r, incisal: P(tmin - pad, sMid), gingival: P(tmax + pad, sMid), left: P(tl / tln, smin - pad), right: P(tr / trn, smax + pad) };
+    return { centroid: [cx, cy], u, r, inc, incisal: P(tmin - pad, sMid), gingival: P(tmax + pad, sMid), left: P(tl / tln, smin - pad), right: P(tr / trn, smax + pad) };
   }
 
   /** Upper/lower decision per tooth (a tooth with an overlapping tooth below it is upper), gum direction, landmarks. */
@@ -128,7 +139,7 @@
       const L = landmarks(t.px, t.upper ? [0, -1] : [0, 1], contour); if (!L) return;
       const leftIsMesial = Math.abs(L.left[0] - midX) < Math.abs(L.right[0] - midX);
       out.push({ score: t.det.score, box: t.det.box, upper: t.upper, outline: contour,
-        incisal: L.incisal, gingival: L.gingival, mesial: leftIsMesial ? L.left : L.right, distal: leftIsMesial ? L.right : L.left, u: L.u, r: L.r });
+        incisal: L.incisal, gingival: L.gingival, mesial: leftIsMesial ? L.left : L.right, distal: leftIsMesial ? L.right : L.left, u: L.u, r: L.r, inc: L.inc });
     });
     return out;
   }

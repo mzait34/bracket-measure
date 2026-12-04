@@ -109,6 +109,8 @@
       const m = Tooth.measure({ incisal: t.incisal, gingival: t.gingival, mesial: t.mesial, distal: t.distal });
       const p = Tooth.plan(m, $('vKey').value, $('hKey').value, 0);
       t.m = m; t.bracket = p.point; t.fromIncisalPx = p.mmFromIncisal;   // "mm" here = source pixels
+      const sr = t.inc || m.r; let su = [-sr[1], sr[0]]; if (su[0] * m.u[0] + su[1] * m.u[1] < 0) su = [-su[0], -su[1]];
+      t.sr = sr; t.su = su;                                         // bracket slot parallel to the incisal edge
       t.clipped = m.height < 0.85 * m.width;                       // crowns are taller than wide: this one looks cut off
     });
     showInfo();
@@ -133,7 +135,7 @@
   // bracket template = the STL sprite drawn at the image scale and the tooth's orientation (like the ghost)
   const tcv = document.createElement('canvas'), tctx = tcv.getContext('2d', { willReadFrequently: true });
   function template(sp, s, t) {
-    const k = s / sp.pxPerMm, u = t.m.u, side = t.side || 1, dv = [t.m.r[0] * side, t.m.r[1] * side];
+    const k = s / sp.pxPerMm, u = t.su, side = t.side || 1, dv = [t.sr[0] * side, t.sr[1] * side];
     const n = Math.ceil(Math.hypot(sp.img.width, sp.img.height) * k) + 4;
     tcv.width = tcv.height = n; tctx.setTransform(1, 0, 0, 1, 0, 0); tctx.clearRect(0, 0, n, n);
     tctx.setTransform(dv[0] * k, dv[1] * k, -u[0] * k, -u[1] * k, n / 2, n / 2);
@@ -179,7 +181,7 @@
     const sp = sprFor(t), s = scales[t.upper ? 'upper' : 'lower'], b = toScreen(t.bracket);
     const color = t.good === true ? '#2ee66b' : t.good === false ? '#ff4040' : sel ? '#ffd24d' : '#ffffff';
     if (sp && s && $('showGhost').checked) {
-      const u = t.m.u, side = t.side || 1, dv = [t.m.r[0] * side, t.m.r[1] * side];   // sprite +x -> distal, sprite up -> gingival
+      const u = t.su, side = t.side || 1, dv = [t.sr[0] * side, t.sr[1] * side];   // slot parallel to the incisal edge; sprite up -> gingival
       const k = s * S.s / sp.pxPerMm, w = sp.img.width, h = sp.img.height, D = S.dpr;
       ctx.save();
       ctx.setTransform(D * dv[0] * k, D * dv[1] * k, -D * u[0] * k, -D * u[1] * k, D * b[0], D * b[1]);
