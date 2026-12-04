@@ -75,8 +75,11 @@
   const toSrc = (x, y) => [(x - S.ox) / S.s, (y - S.oy) / S.s];
 
   // ---------- detection ----------
+  let demoDone = null;
   async function runDetection() {
     if (!session || busy || held) return;
+    if (S.demo && demoDone === S.demo) return;               // a still photo only needs one pass
+    if (S.demo) demoDone = S.demo;
     busy = true;
     try {
       const sw = srcW(), sh = srcH();
@@ -131,6 +134,7 @@
       t.real = d.center; t.off = BracketCheck.offsetMm(t, d.center, s);
       t.good = Math.abs(t.off.v) <= tol && Math.abs(t.off.h) <= tol;
     });
+    showInfo();                                              // the panel needs the tooth type and the bracket status
   }
   // bracket template = the STL sprite drawn at the image scale and the tooth's orientation (like the ghost)
   const tcv = document.createElement('canvas'), tctx = tcv.getContext('2d', { willReadFrequently: true });
