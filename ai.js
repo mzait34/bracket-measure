@@ -8,21 +8,21 @@
   let session = null, busy = false, held = false, teeth = [], lastMs = 0, selected = -1, pxPerMm = 0, mmAt = 0;
   const store = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } },
                   set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
-  ['vKey', 'hKey', 'conf', 'markerMm', 'tolMm', 'centralMm'].forEach(id => { $(id).value = store.get('ai_' + id, $(id).value); $(id).addEventListener('change', () => { store.set('ai_' + id, $(id).value); planAll(); }); });
+  ['vKey', 'hKey', 'conf', 'markerMm', 'tolMm', 'centralMm', 'mm_central', 'mm_lateral', 'mm_canine'].forEach(id => { $(id).value = store.get('ai_' + id, $(id).value); $(id).addEventListener('change', () => { store.set('ai_' + id, $(id).value); planAll(); if (shown.width) checkBrackets(shown.width, shown.height); }); });
   const markerDet = new AR.Detector({ dictionaryName: 'ARUCO_MIP_36h12' });
   const scratch = document.createElement('canvas'), sctx = scratch.getContext('2d', { willReadFrequently: true });
   const shown = document.createElement('canvas'), shctx = shown.getContext('2d');   // the frame the current teeth belong to
 
   // ---------- bracket sprites (rendered from the STL files, see train/stl_to_sprite.py) ----------
   const SPR = {};
-  fetch('brackets/brackets.json?v=13').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
+  fetch('brackets/brackets.json?v=14').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
     const im = new Image(); im.onload = () => { SPR[k] = { img: im, ...m }; }; im.src = m.png;
   })).catch(() => {});
   let scales = {};
   const sprFor = t => SPR[t.type] || null;
 
   // ---------- model ----------
-  ToothSeg.load('models/tooth-seg.onnx?v=13').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
+  ToothSeg.load('models/tooth-seg.onnx?v=14').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
     .catch(e => { $('load').textContent = 'Could not load the AI model: ' + (e && e.message || e); });
 
   // ---------- sources ----------
@@ -100,7 +100,7 @@
       const r = await ToothSeg.detect(session, scratch, sw, sh, { size: 512, conf: parseFloat($('conf').value) || 0.4 });
       if (shown.width !== sw || shown.height !== sh) { shown.width = sw; shown.height = sh; }
       shctx.drawImage(scratch, 0, 0);                         // show exactly the analysed frame with its overlay
-      teeth = stabilise(teeth, plausible(r.teeth, sw, sh).filter(t => t.upper)); lastMs = r.ms; planAll(); findScale(sw, sh); checkBrackets(sw, sh);   // upper arch only
+      teeth = stabilise(teeth, plausible(r.teeth, sw, sh).filter(t => t.upper)); lastMs = r.ms; findScale(sw, sh); planAll(); checkBrackets(sw, sh);   // upper arch only
       if (selected >= teeth.length) selected = -1;
     } catch (e) { $('err').textContent = String(e && e.message || e); }
     busy = false; lastEnd = performance.now();
@@ -129,25 +129,31 @@
     return next;
   }
   function planAll() {
+    teeth.forEach(t => { t.m = Tooth.measure({ incisal: t.incisal, gingival: t.gingival, mesial: t.mesial, distal: t.distal }); });
+    BracketCheck.typeTeeth(teeth);
+    scales = haveMm() ? { upper: pxPerMm, lower: pxPerMm, marker: true } : BracketCheck.archScale(teeth, parseFloat($('centralMm').value) || 8.5);
+    const s = scales.upper;
     teeth.forEach(t => {
-      const m = Tooth.measure({ incisal: t.incisal, gingival: t.gingival, mesial: t.mesial, distal: t.distal });
-      const p = Tooth.plan(m, $('vKey').value, $('hKey').value, 0);
-      t.m = m; t.bracket = p.point; t.fromIncisalPx = p.mmFromIncisal;   // "mm" here = source pixels
-      const sr = t.inc || m.r; let su = [-sr[1], sr[0]]; if (su[0] * m.u[0] + su[1] * m.u[1] < 0) su = [-su[0], -su[1]];
-      t.sr = sr; t.su = su;                                         // bracket slot parallel to the incisal edge
+      const m = t.m, exp = BracketCheck.WIDTH_MM.upper[t.type];
+      t.fs = exp && s ? Math.min(1, Math.max(0.45, m.width / (exp * s))) : 1;   // foreshortening of a turned tooth
+      const mmSet = t.type && $('mm_' + t.type) ? parseFloat($('mm_' + t.type).value) || 0 : 0;
+      const p = Tooth.plan(m, $('vKey').value, $('hKey').value, mmSet > 0 && s ? mmSet * s : 0);
+      t.bracket = p.point; t.fromIncisalPx = p.mmFromIncisal; t.fixedMm = mmSet > 0 && s ? mmSet : 0;
+      // slot direction: incisors -> parallel to the incisal edge; canine (V-shaped cusp) -> parallel to the mesial-distal line
+      let sr = t.inc || m.r;
+      if (t.type === 'canine') { const d = [t.distal[0] - t.mesial[0], t.distal[1] - t.mesial[1]], l = Math.hypot(d[0], d[1]) || 1; sr = [d[0] / l, d[1] / l]; }
+      if (sr[0] * m.r[0] + sr[1] * m.r[1] < 0) sr = [-sr[0], -sr[1]];
+      if (sr[0] * m.r[0] + sr[1] * m.r[1] < Math.cos(20 * Math.PI / 180)) sr = m.r.slice();   // never tilt > 20 deg from the long-axis perpendicular
+      let su = [-sr[1], sr[0]]; if (su[0] * m.u[0] + su[1] * m.u[1] < 0) su = [-su[0], -su[1]];
+      t.sr = sr; t.su = su;
+      t.tiltDeg = Math.round(Math.acos(Math.min(1, Math.abs(sr[0] * m.r[0] + sr[1] * m.r[1]))) * 180 / Math.PI);
       t.clipped = m.height < 0.85 * m.width;                       // crowns are taller than wide: this one looks cut off
     });
+    // label rows alternate between neighbouring anterior teeth so the numbers never overlap
+    teeth.filter(t => ['central', 'lateral', 'canine'].includes(t.type)).sort((x, y) => x.box[0] - y.box[0]).forEach((t, i) => { t.alt = i % 2; });
     showInfo();
   }
   function checkBrackets(sw, sh) {
-    BracketCheck.typeTeeth(teeth);
-    scales = BracketCheck.archScale(teeth, parseFloat($('centralMm').value) || 8.5);
-    // foreshortening: a tooth turned away from the camera looks narrower than its real width -> squash its bracket the same way
-    teeth.forEach(t => {
-      const exp = BracketCheck.WIDTH_MM.upper[t.type], s0 = scales.upper;
-      t.fs = exp && s0 ? Math.min(1, Math.max(0.45, t.m.width / (exp * s0))) : 1;
-    });
-    if (haveMm()) scales = { upper: pxPerMm, lower: pxPerMm, marker: true };
     const img = shctx.getImageData(0, 0, sw, sh), tol = parseFloat($('tolMm').value) || 0.5;
     teeth.forEach(t => {
       t.real = null; t.off = null; t.good = null;
@@ -250,9 +256,9 @@
     const s = scales.upper, name = { central: 'C', lateral: 'L', canine: 'K' }[t.type];
     if (!s || !name) return;                                   // anterior teeth only
     const g = toScreen(t.gingival), i = toScreen(t.incisal);
-    const stag = (t.type === 'lateral' ? 13 : 0);              // neighbours at different heights so labels never overlap
-    label(name + ' ' + (t.m.height / s).toFixed(1), g[0], g[1] - 6 - stag, '#bff4ff');   // crown height (mm)
-    label('↕' + (t.fromIncisalPx / s).toFixed(1), i[0], i[1] + 13 + stag, '#ffe08a');     // incisal edge -> bracket (mm)
+    const stag = (t.alt ? 13 : 0);                              // neighbours at different heights so labels never overlap
+    label(name + ' ' + (t.m.width / s).toFixed(1) + '×' + (t.m.height / s).toFixed(1), g[0], g[1] - 6 - stag, '#bff4ff');  // MD × incisal-gingival
+    label('B ' + (t.fromIncisalPx / s).toFixed(1), i[0], i[1] + 13 + stag, '#ffe08a');     // incisal edge -> bracket centre
   }
   function moveText(off) {
     const p = [];
@@ -278,13 +284,21 @@
     const pct = Math.round(100 * t.fromIncisalPx / Math.max(t.m.height, 1e-6));
     r.hidden = false;
     const sc = scales[t.upper ? 'upper' : 'lower'];
-    r.textContent = (t.upper ? 'Upper ' : 'Lower ') + (t.type || 'tooth') + ' (confidence ' + Math.round(t.score * 100) + '%)\n' +
+    // bracket centre position along the tooth axes (r: mesial -> distal)
+    const b = t.bracket, m = t.m, dm = (b[0] - t.mesial[0]) * m.r[0] + (b[1] - t.mesial[1]) * m.r[1];
+    const dd = (t.distal[0] - b[0]) * m.r[0] + (t.distal[1] - b[1]) * m.r[1];
+    const fromG = m.height - t.fromIncisalPx;
+    r.textContent = 'Upper ' + (t.type || 'tooth') + ' (confidence ' + Math.round(t.score * 100) + '%)\n' +
       (t.off ? (t.good ? 'GREEN: bracket in position (' : 'RED: ' + moveText(t.off) + ' (') + 'offset ' + Math.hypot(t.off.v, t.off.h).toFixed(1) + ' mm)\n'
         : sprFor(t) && sc ? 'No real bracket detected on this tooth yet\n' : '') +
       (t.clipped ? 'WARNING: crown looks cut off (lip/gum hides it) - bracket position not reliable\n' : '') +
-      'Crown height: ' + f(t.m.height) + ' · visible width: ' + f(t.m.width) + (t.fs < 0.95 ? ' (tooth turned ~' + Math.round(Math.acos(t.fs) * 180 / Math.PI) + '° from the camera, so it looks narrower)' : '') + '\n' +
-      'Bracket: ' + $('vKey').value + ' / ' + $('hKey').value + ' = ' + pct + '% of the crown from the incisal edge' +
-      (sc0 ? ' (' + f(t.fromIncisalPx) + ')' : '') + (sc0 && !scales.marker ? '\n* mm from the central incisor width = ' + ($('centralMm').value || 8.5) + ' mm (Settings)' + (scales.upperFrom !== 'central' ? '; reference tooth: ' + scales.upperFrom : '') : '');
+      'Mesio-distal width: ' + f(m.width) + (t.fs < 0.95 ? ' (visible; tooth turned ~' + Math.round(Math.acos(t.fs) * 180 / Math.PI) + '° so it looks narrower)' : '') + '\n' +
+      'Incisal edge → gingival margin: ' + f(m.height) + '\n' +
+      'Bracket centre: ' + f(t.fromIncisalPx) + ' from the incisal edge, ' + f(fromG) + ' from the gingival margin' +
+      (t.fixedMm ? ' (set in Settings)' : ' (' + pct + '% = ' + $('vKey').value + ')') + '\n' +
+      '                ' + f(dm) + ' from mesial, ' + f(dd) + ' from distal\n' +
+      'Slot: ' + (t.type === 'canine' ? 'parallel to the mesial-distal line' : 'parallel to the incisal edge') + ', ' + (t.tiltDeg || 0) + '° from the long-axis perpendicular' +
+      (sc0 && !scales.marker ? '\n* mm from the central incisor width = ' + ($('centralMm').value || 8.5) + ' mm (Settings)' + (scales.upperFrom !== 'central' ? '; reference tooth: ' + scales.upperFrom : '') : '');
   }
 
   // ---------- loop / input ----------
