@@ -37,6 +37,16 @@
         for (let j = 0; j < nm; j++) v += coef[j] * proto[j * plane + o];
         grid[y * gw + x] = v;
       }
+      const sm = new Float32Array(gw * gh);                        // 3x3 binomial blur of the logits
+      for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+        let s = 0, w = 0;
+        for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+          const xx = x + i, yy = y + j; if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
+          const k = (i ? 1 : 2) * (j ? 1 : 2); s += grid[yy * gw + xx] * k; w += k;
+        }
+        sm[y * gw + x] = s / w;
+      }
+      grid.set(sm);
       /** mask logit at a letterbox pixel (bilinear on the prototype grid); outside the box = -inf */
       const at = (x, y) => {
         if (x < k.box[0] || x > k.box[2] || y < k.box[1] || y > k.box[3]) return -1e9;
@@ -56,7 +66,7 @@
   }
 
   /** Landmarks of one crown from its pixels. up = unit vector pointing to the gingiva (screen coords). */
-  function landmarks(px, up) {
+  function landmarks(px, up, contour) {
     const n = px.length; if (n < 30) return null;
     let cx = 0, cy = 0; px.forEach(p => { cx += p[0] / n; cy += p[1] / n; });
     let sxx = 0, syy = 0, sxy = 0;
@@ -67,17 +77,19 @@
     // trust the crown's own long axis only if it is clearly elongated and not far from the arch's "up"
     if (l1 < 1.4 * l2 || u[0] * up[0] + u[1] * up[1] < Math.cos(35 * Math.PI / 180)) u = up.slice();
     let r = [-u[1], u[0]]; if (r[0] < 0) r = [-r[0], -r[1]];
-    let smin = Infinity, smax = -Infinity; const T = new Float32Array(n), S = new Float32Array(n);
-    for (let k = 0; k < n; k++) { const dx = px[k][0] - cx, dy = px[k][1] - cy; T[k] = dx * u[0] + dy * u[1]; S[k] = dx * r[0] + dy * r[1]; if (S[k] < smin) smin = S[k]; if (S[k] > smax) smax = S[k]; }
+    const E = contour && contour.length > 20 ? contour : px, ne = E.length;   // extremes from the smooth contour
+    let smin = Infinity, smax = -Infinity; const T = new Float32Array(ne), S = new Float32Array(ne);
+    for (let k = 0; k < ne; k++) { const dx = E[k][0] - cx, dy = E[k][1] - cy; T[k] = dx * u[0] + dy * u[1]; S[k] = dx * r[0] + dy * r[1]; if (S[k] < smin) smin = S[k]; if (S[k] > smax) smax = S[k]; }
     const sMid = (smin + smax) / 2, band = 0.2 * (smax - smin);
     let tmin = Infinity, tmax = -Infinity, tl = 0, tln = 0, tr = 0, trn = 0;
-    for (let k = 0; k < n; k++) {
+    for (let k = 0; k < ne; k++) {
       if (Math.abs(S[k] - sMid) < band) { if (T[k] < tmin) tmin = T[k]; if (T[k] > tmax) tmax = T[k]; }
       if (S[k] < smin + 1.5) { tl += T[k]; tln++; }
       if (S[k] > smax - 1.5) { tr += T[k]; trn++; }
     }
     const P = (t, s) => [cx + u[0] * t + r[0] * s, cy + u[1] * t + r[1] * s];
-    return { centroid: [cx, cy], u, r, incisal: P(tmin - 0.5, sMid), gingival: P(tmax + 0.5, sMid), left: P(tl / tln, smin - 0.5), right: P(tr / trn, smax + 0.5) };
+    const pad = E === px ? 0.5 : 0;
+    return { centroid: [cx, cy], u, r, incisal: P(tmin - pad, sMid), gingival: P(tmax + pad, sMid), left: P(tl / tln, smin - pad), right: P(tr / trn, smax + pad) };
   }
 
   /** Upper/lower decision per tooth (a tooth with an overlapping tooth below it is upper), gum direction, landmarks. */
@@ -112,20 +124,50 @@
     const midX = teeth.length ? teeth.reduce((s, t) => s + t.c[0], 0) / teeth.length : 0;
     const out = [];
     teeth.forEach(t => {
-      const L = landmarks(t.px, t.upper ? [0, -1] : [0, 1]); if (!L) return;
+      const contour = outline(t.px);
+      const L = landmarks(t.px, t.upper ? [0, -1] : [0, 1], contour); if (!L) return;
       const leftIsMesial = Math.abs(L.left[0] - midX) < Math.abs(L.right[0] - midX);
-      out.push({ score: t.det.score, box: t.det.box, upper: t.upper, outline: outline(t.px),
+      out.push({ score: t.det.score, box: t.det.box, upper: t.upper, outline: contour,
         incisal: L.incisal, gingival: L.gingival, mesial: leftIsMesial ? L.left : L.right, distal: leftIsMesial ? L.right : L.left, u: L.u, r: L.r });
     });
     return out;
   }
 
-  /** Boundary pixels (subsampled) for drawing. */
-  function outline(px) {
-    const set = new Set(px.map(p => (p[0] | 0) + ',' + (p[1] | 0))), b = [];
-    px.forEach(p => { const x = p[0] | 0, y = p[1] | 0; if (!set.has((x - 1) + ',' + y) || !set.has((x + 1) + ',' + y) || !set.has(x + ',' + (y - 1)) || !set.has(x + ',' + (y + 1))) b.push(p); });
-    const step = Math.max(1, Math.floor(b.length / 300));
-    return b.filter((_, i) => i % step === 0);
+  /** Ordered outer contour of the pixel set (Moore-neighbour tracing), smoothed with a circular moving average. */
+  function outline(px, win) {
+    win = win || 9;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    px.forEach(p => { const x = p[0] | 0, y = p[1] | 0; if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; });
+    const W = x1 - x0 + 3, H = y1 - y0 + 3, g = new Uint8Array(W * H);
+    px.forEach(p => { g[((p[1] | 0) - y0 + 1) * W + (p[0] | 0) - x0 + 1] = 1; });
+    // keep the largest blob only
+    const lab = new Int32Array(W * H), q = new Int32Array(W * H); let best = 0, bestN = 0, id = 0;
+    for (let i = 0; i < W * H; i++) if (g[i] && !lab[i]) {
+      id++; let h = 0, t = 0, n = 0; q[t++] = i; lab[i] = id;
+      while (h < t) { const c = q[h++]; n++; for (const d of [-1, 1, -W, W]) { const k = c + d; if (g[k] && !lab[k]) { lab[k] = id; q[t++] = k; } } }
+      if (n > bestN) { bestN = n; best = id; }
+    }
+    let start = -1; for (let i = 0; i < W * H; i++) if (lab[i] === best) { start = i; break; }
+    if (start < 0) return [];
+    const dirs = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+    const inside = (x, y) => x >= 0 && y >= 0 && x < W && y < H && lab[y * W + x] === best;
+    let cx = start % W, cy = (start / W) | 0, dir = 7; const pts = [];
+    for (let guard = 0; guard < 4 * W * H; guard++) {
+      pts.push([cx, cy]);
+      let found = false;
+      for (let k = 0; k < 8; k++) {
+        const d = (dir + 6 + k) % 8, nx = cx + dirs[d][0], ny = cy + dirs[d][1];
+        if (inside(nx, ny)) { cx = nx; cy = ny; dir = d; found = true; break; }
+      }
+      if (!found || (cx === start % W && cy === ((start / W) | 0) && pts.length > 2)) break;
+    }
+    const n = pts.length, h = Math.min(win >> 1, Math.max(1, n >> 3)), out = [];
+    for (let i = 0; i < n; i++) {
+      let sx = 0, sy = 0;
+      for (let k = -h; k <= h; k++) { const p = pts[(i + k + n) % n]; sx += p[0]; sy += p[1]; }
+      out.push([sx / (2 * h + 1) + x0 - 1 + 0.5, sy / (2 * h + 1) + y0 - 1 + 0.5]);
+    }
+    return out;
   }
 
   // ---------- browser side ----------

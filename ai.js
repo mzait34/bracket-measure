@@ -60,16 +60,31 @@
       const r = await ToothSeg.detect(session, scratch, sw, sh, { size: 512, conf: parseFloat($('conf').value) || 0.4 });
       if (shown.width !== sw || shown.height !== sh) { shown.width = sw; shown.height = sh; }
       shctx.drawImage(scratch, 0, 0);                         // show exactly the analysed frame with its overlay
-      teeth = r.teeth; lastMs = r.ms; planAll(); findScale(sw, sh);
+      teeth = stabilise(teeth, r.teeth); lastMs = r.ms; planAll(); findScale(sw, sh);
       if (selected >= teeth.length) selected = -1;
     } catch (e) { $('err').textContent = String(e && e.message || e); }
     busy = false;
+  }
+  const KEYS = ['incisal', 'gingival', 'mesial', 'distal'];
+  function stabilise(prev, next) {
+    if (S.demo) return next;                                   // still photo: nothing to stabilise
+    next.forEach(t => {
+      let best = null, bi = 0.5;
+      prev.forEach(p => { const i = ToothSeg.iou(p.box, t.box); if (i > bi) { bi = i; best = p; } });
+      if (!best) return;
+      const w = t.box[2] - t.box[0];
+      const move = Math.max(...KEYS.map(k => Math.hypot(t[k][0] - best[k][0], t[k][1] - best[k][1])));
+      const a = move < 0.06 * w ? 0.35 : move < 0.15 * w ? 0.6 : 1;   // jitter -> heavy smoothing, real motion -> follow
+      KEYS.forEach(k => { t[k] = [best[k][0] * (1 - a) + t[k][0] * a, best[k][1] * (1 - a) + t[k][1] * a]; });
+    });
+    return next;
   }
   function planAll() {
     teeth.forEach(t => {
       const m = Tooth.measure({ incisal: t.incisal, gingival: t.gingival, mesial: t.mesial, distal: t.distal });
       const p = Tooth.plan(m, $('vKey').value, $('hKey').value, 0);
       t.m = m; t.bracket = p.point; t.fromIncisalPx = p.mmFromIncisal;   // "mm" here = source pixels
+      t.clipped = m.height < 0.85 * m.width;                       // crowns are taller than wide: this one looks cut off
     });
     showInfo();
   }
@@ -92,9 +107,11 @@
     ctx.drawImage(shown.width ? shown : src(), S.ox, S.oy, S.sw * S.s, S.sh * S.s);
     teeth.forEach((t, i) => {
       const sel = i === selected;
-      if ($('showOutline').checked || sel) {
-        ctx.fillStyle = sel ? 'rgba(255,210,77,.95)' : 'rgba(0,220,255,.75)';
-        t.outline.forEach(p => { const q = toScreen(p); ctx.fillRect(q[0] - 1, q[1] - 1, 2, 2); });
+      if (($('showOutline').checked || sel) && t.outline.length > 2) {
+        ctx.beginPath();
+        t.outline.forEach((p, k) => { const q = toScreen(p); k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); });
+        ctx.closePath(); ctx.lineJoin = 'round'; ctx.lineWidth = sel ? 2.5 : 1.8;
+        ctx.strokeStyle = sel ? 'rgba(255,210,77,.95)' : t.clipped ? 'rgba(255,150,60,.95)' : 'rgba(0,220,255,.9)'; ctx.stroke();
       }
       // bracket: a small pad aligned with the tooth axis, ~35% of the crown width
       const w = 0.35 * t.m.width, h = Math.min(0.25 * t.m.height, w), u = t.m.u, r = t.m.r, b = t.bracket;
@@ -113,7 +130,9 @@
     $('status').textContent = !session ? 'Model: loading…' : !S.running ? 'Model ready' :
       'Teeth: ' + teeth.length + (lastMs ? ' · ' + Math.round(lastMs) + ' ms' : '') + (held ? ' · HOLD' : '') + (haveMm() ? ' · marker: mm on' : '');
     $('status').className = 'chip ' + (teeth.length ? 'ok' : 'bad');
+    const clipped = teeth.filter(t => t.clipped).length;
     if (S.running) $('hint').textContent = !teeth.length ? 'Point the camera at the teeth (frontal view).'
+      : clipped ? clipped + ' tooth/teeth look cut off (orange): the gum line is hidden. Use a retractor and good light.'
       : selected < 0 ? 'Bracket placed on each tooth. Tap a tooth for details.' : 'Tap another tooth, or tap outside to close.';
   }
   function showInfo() {
@@ -123,6 +142,7 @@
     const pct = Math.round(100 * t.fromIncisalPx / Math.max(t.m.height, 1e-6));
     r.hidden = false;
     r.textContent = (t.upper ? 'Upper' : 'Lower') + ' tooth (confidence ' + Math.round(t.score * 100) + '%)\n' +
+      (t.clipped ? 'WARNING: crown looks cut off (lip/gum hides it) - bracket position not reliable\n' : '') +
       'Crown height: ' + f(t.m.height) + ' · width: ' + f(t.m.width) + '\n' +
       'Bracket: ' + $('vKey').value + ' / ' + $('hKey').value + ' = ' + pct + '% of the crown from the incisal edge' +
       (haveMm() ? ' (' + f(t.fromIncisalPx) + ')' : '') + (haveMm() ? '\nmm values are approximate (marker plane).' : '');
