@@ -8,10 +8,18 @@
   let session = null, busy = false, held = false, teeth = [], lastMs = 0, selected = -1, pxPerMm = 0, mmAt = 0;
   const store = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } },
                   set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
-  ['vKey', 'hKey', 'conf', 'markerMm'].forEach(id => { $(id).value = store.get('ai_' + id, $(id).value); $(id).addEventListener('change', () => { store.set('ai_' + id, $(id).value); planAll(); }); });
+  ['vKey', 'hKey', 'conf', 'markerMm', 'tolMm'].forEach(id => { $(id).value = store.get('ai_' + id, $(id).value); $(id).addEventListener('change', () => { store.set('ai_' + id, $(id).value); planAll(); }); });
   const markerDet = new AR.Detector({ dictionaryName: 'ARUCO_MIP_36h12' });
   const scratch = document.createElement('canvas'), sctx = scratch.getContext('2d', { willReadFrequently: true });
   const shown = document.createElement('canvas'), shctx = shown.getContext('2d');   // the frame the current teeth belong to
+
+  // ---------- bracket sprites (rendered from the STL files, see train/stl_to_sprite.py) ----------
+  const SPR = {};
+  fetch('brackets/brackets.json').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
+    const im = new Image(); im.onload = () => { SPR[k] = { img: im, ...m }; }; im.src = m.png;
+  })).catch(() => {});
+  let scales = {};
+  const sprFor = t => SPR[t.type] || null;
 
   // ---------- model ----------
   ToothSeg.load('models/tooth-seg.onnx').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
@@ -60,7 +68,7 @@
       const r = await ToothSeg.detect(session, scratch, sw, sh, { size: 512, conf: parseFloat($('conf').value) || 0.4 });
       if (shown.width !== sw || shown.height !== sh) { shown.width = sw; shown.height = sh; }
       shctx.drawImage(scratch, 0, 0);                         // show exactly the analysed frame with its overlay
-      teeth = stabilise(teeth, r.teeth); lastMs = r.ms; planAll(); findScale(sw, sh);
+      teeth = stabilise(teeth, r.teeth); lastMs = r.ms; planAll(); findScale(sw, sh); checkBrackets(sw, sh);
       if (selected >= teeth.length) selected = -1;
     } catch (e) { $('err').textContent = String(e && e.message || e); }
     busy = false;
@@ -88,6 +96,35 @@
     });
     showInfo();
   }
+  function checkBrackets(sw, sh) {
+    BracketCheck.typeTeeth(teeth);
+    scales = BracketCheck.archScale(teeth);
+    if (haveMm()) scales = { upper: pxPerMm, lower: pxPerMm, marker: true };
+    const img = shctx.getImageData(0, 0, sw, sh), tol = parseFloat($('tolMm').value) || 0.5;
+    teeth.forEach(t => {
+      t.real = null; t.off = null; t.good = null;
+      const s = scales[t.upper ? 'upper' : 'lower'], sp = sprFor(t);
+      if (!s || !sp || t.clipped) return;
+      const tm = template(sp, s, t);
+      const d = BracketCheck.matchBracket(img, t, tm);
+      t.match = d;
+      if (!d || !d.found) return;
+      t.real = d.center; t.off = BracketCheck.offsetMm(t, d.center, s);
+      t.good = Math.abs(t.off.v) <= tol && Math.abs(t.off.h) <= tol;
+    });
+  }
+  // bracket template = the STL sprite drawn at the image scale and the tooth's orientation (like the ghost)
+  const tcv = document.createElement('canvas'), tctx = tcv.getContext('2d', { willReadFrequently: true });
+  function template(sp, s, t) {
+    const k = s / sp.pxPerMm, u = t.m.u, side = t.side || 1, dv = [t.m.r[0] * side, t.m.r[1] * side];
+    const n = Math.ceil(Math.hypot(sp.img.width, sp.img.height) * k) + 4;
+    tcv.width = tcv.height = n; tctx.setTransform(1, 0, 0, 1, 0, 0); tctx.clearRect(0, 0, n, n);
+    tctx.setTransform(dv[0] * k, dv[1] * k, -u[0] * k, -u[1] * k, n / 2, n / 2);
+    tctx.drawImage(sp.img, -sp.img.width / 2, -sp.img.height / 2);
+    const d = tctx.getImageData(0, 0, n, n).data, gray = new Float32Array(n * n), alpha = new Uint8Array(n * n);
+    for (let i = 0; i < n * n; i++) { gray[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]; alpha[i] = d[i * 4 + 3]; }
+    return { w: n, h: n, gray, alpha };
+  }
   function findScale(sw, sh) {          // optional printed marker -> px per mm (approximate)
     const dw = Math.min(960, sw), dh = Math.round(sh * dw / sw);
     const c = document.createElement('canvas'); c.width = dw; c.height = dh; const g = c.getContext('2d');
@@ -113,12 +150,7 @@
         ctx.closePath(); ctx.lineJoin = 'round'; ctx.lineWidth = sel ? 2.5 : 1.8;
         ctx.strokeStyle = sel ? 'rgba(255,210,77,.95)' : t.clipped ? 'rgba(255,150,60,.95)' : 'rgba(0,220,255,.9)'; ctx.stroke();
       }
-      // bracket: a small pad aligned with the tooth axis, ~35% of the crown width
-      const w = 0.35 * t.m.width, h = Math.min(0.25 * t.m.height, w), u = t.m.u, r = t.m.r, b = t.bracket;
-      const q = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(([a, c]) => toScreen([b[0] + r[0] * a + u[0] * c, b[1] + r[1] * a + u[1] * c]));
-      ctx.beginPath(); q.forEach((p, k) => k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath();
-      ctx.fillStyle = sel ? 'rgba(255,210,77,.75)' : 'rgba(40,200,255,.6)'; ctx.fill();
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2; ctx.stroke();
+      drawBracket(t, sel);
       if (sel) ['incisal', 'gingival', 'mesial', 'distal'].forEach((k, j) => {
         const p = toScreen(t[k]); ctx.fillStyle = ['#ff4d4d', '#4dff88', '#4da6ff', '#ffd24d'][j];
         ctx.beginPath(); ctx.arc(p[0], p[1], 5, 0, 7); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.stroke();
@@ -126,6 +158,40 @@
     });
   }
 
+  function drawBracket(t, sel) {
+    const sp = sprFor(t), s = scales[t.upper ? 'upper' : 'lower'], b = toScreen(t.bracket);
+    const color = t.good === true ? '#2ee66b' : t.good === false ? '#ff4040' : sel ? '#ffd24d' : '#ffffff';
+    if (sp && s && $('showGhost').checked) {
+      const u = t.m.u, side = t.side || 1, dv = [t.m.r[0] * side, t.m.r[1] * side];   // sprite +x -> distal, sprite up -> gingival
+      const k = s * S.s / sp.pxPerMm, w = sp.img.width, h = sp.img.height, D = S.dpr;
+      ctx.save();
+      ctx.setTransform(D * dv[0] * k, D * dv[1] * k, -D * u[0] * k, -D * u[1] * k, D * b[0], D * b[1]);
+      ctx.globalAlpha = t.real ? 0.35 : 0.75; ctx.drawImage(sp.img, -w / 2, -h / 2);
+      ctx.globalAlpha = 1; ctx.lineWidth = 3 / k; ctx.strokeStyle = color; ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.restore();
+    } else {                                                  // no STL for this tooth type: simple pad
+      const w = 0.35 * t.m.width, hh = Math.min(0.25 * t.m.height, w), u = t.m.u, r = t.m.r, p = t.bracket;
+      const q = [[-w / 2, -hh / 2], [w / 2, -hh / 2], [w / 2, hh / 2], [-w / 2, hh / 2]].map(([a2, c]) => toScreen([p[0] + r[0] * a2 + u[0] * c, p[1] + r[1] * a2 + u[1] * c]));
+      ctx.beginPath(); q.forEach((p2, j) => j ? ctx.lineTo(p2[0], p2[1]) : ctx.moveTo(p2[0], p2[1])); ctx.closePath();
+      ctx.fillStyle = 'rgba(40,200,255,.5)'; ctx.fill(); ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    if (t.real) {                                            // real bracket centre and an arrow to where it should go
+      const c = toScreen(t.real);
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(c[0], c[1], 4, 0, 7); ctx.fill();
+      if (t.good === false) {
+        ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+        const a3 = Math.atan2(b[1] - c[1], b[0] - c[0]);
+        ctx.beginPath(); ctx.moveTo(b[0], b[1]); ctx.lineTo(b[0] - 9 * Math.cos(a3 - 0.5), b[1] - 9 * Math.sin(a3 - 0.5));
+        ctx.lineTo(b[0] - 9 * Math.cos(a3 + 0.5), b[1] - 9 * Math.sin(a3 + 0.5)); ctx.closePath(); ctx.fillStyle = color; ctx.fill();
+      }
+    }
+  }
+  function moveText(off) {
+    const p = [];
+    if (Math.abs(off.v) > 0.05) p.push(Math.abs(off.v).toFixed(1) + ' mm ' + (off.v > 0 ? 'incisal' : 'gingival'));
+    if (Math.abs(off.h) > 0.05) p.push(Math.abs(off.h).toFixed(1) + ' mm ' + (off.h > 0 ? 'mesial' : 'distal'));
+    return p.length ? 'move the bracket ' + p.join(' and ') : 'centred';
+  }
   function status() {
     $('status').textContent = !session ? 'Model: loading…' : !S.running ? 'Model ready' :
       'Teeth: ' + teeth.length + (lastMs ? ' · ' + Math.round(lastMs) + ' ms' : '') + (held ? ' · HOLD' : '') + (haveMm() ? ' · marker: mm on' : '');
@@ -133,19 +199,24 @@
     const clipped = teeth.filter(t => t.clipped).length;
     if (S.running) $('hint').textContent = !teeth.length ? 'Point the camera at the teeth (frontal view).'
       : clipped ? clipped + ' tooth/teeth look cut off (orange): the gum line is hidden. Use a retractor and good light.'
-      : selected < 0 ? 'Bracket placed on each tooth. Tap a tooth for details.' : 'Tap another tooth, or tap outside to close.';
+      : teeth.some(t => t.good !== null) ? teeth.filter(t => t.good).length + ' bracket(s) GREEN, ' + teeth.filter(t => t.good === false).length + ' RED. Tap a tooth for details.'
+      : selected < 0 ? 'Planned bracket shown on each tooth. Tap a tooth for details.' : 'Tap another tooth, or tap outside to close.';
   }
   function showInfo() {
     const r = $('result'), t = teeth[selected];
     if (!t) { r.hidden = true; return; }
-    const f = v => haveMm() ? (v / pxPerMm).toFixed(1) + ' mm' : Math.round(v) + ' px';
+    const sc0 = scales[t.upper ? 'upper' : 'lower'];
+    const f = v => sc0 ? (v / sc0).toFixed(1) + ' mm' + (scales.marker ? '' : '*') : Math.round(v) + ' px';
     const pct = Math.round(100 * t.fromIncisalPx / Math.max(t.m.height, 1e-6));
     r.hidden = false;
-    r.textContent = (t.upper ? 'Upper' : 'Lower') + ' tooth (confidence ' + Math.round(t.score * 100) + '%)\n' +
+    const sc = scales[t.upper ? 'upper' : 'lower'];
+    r.textContent = (t.upper ? 'Upper ' : 'Lower ') + (t.type || 'tooth') + ' (confidence ' + Math.round(t.score * 100) + '%)\n' +
+      (t.off ? (t.good ? 'GREEN: bracket in position (' : 'RED: ' + moveText(t.off) + ' (') + 'offset ' + Math.hypot(t.off.v, t.off.h).toFixed(1) + ' mm)\n'
+        : sprFor(t) && sc ? 'No real bracket detected on this tooth yet\n' : '') +
       (t.clipped ? 'WARNING: crown looks cut off (lip/gum hides it) - bracket position not reliable\n' : '') +
       'Crown height: ' + f(t.m.height) + ' · width: ' + f(t.m.width) + '\n' +
       'Bracket: ' + $('vKey').value + ' / ' + $('hKey').value + ' = ' + pct + '% of the crown from the incisal edge' +
-      (haveMm() ? ' (' + f(t.fromIncisalPx) + ')' : '') + (haveMm() ? '\nmm values are approximate (marker plane).' : '');
+      (sc0 ? ' (' + f(t.fromIncisalPx) + ')' : '') + (sc0 && !scales.marker ? '\n* mm estimated from the average central incisor width' : '');
   }
 
   // ---------- loop / input ----------
@@ -161,5 +232,6 @@
   });
   $('hold').addEventListener('click', () => { held = !held; $('hold').textContent = held ? '▶' : '⏸'; status(); });
 
-  window.__ai = { teeth: () => teeth, ready: () => !!session, select: i => { selected = i; showInfo(); }, toScreen };
+  window.__ai = { teeth: () => teeth, ready: () => !!session, select: i => { selected = i; showInfo(); }, toScreen, scales: () => scales,
+    sprites: () => SPR, matches: () => teeth.map(t => t.match ? { type: t.type, upper: t.upper, score: t.match.score, chroma: t.match.chroma, contrast: t.match.contrast, found: t.match.found } : null), useImage: im => { S.demo = im; teeth = []; } };
 })();

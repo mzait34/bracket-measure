@@ -7,7 +7,13 @@ distal of each crown and places the bracket (default middle/middle = 50 % of the
 proportional (% of the crown); if a printed marker happens to be in view, approximate mm are added.
 Training: `web/train/` (convert.py -> train.py -> export.py). Tests: `node web/test/toothseg.test.js`,
 `python web/train/ref.py <pt> samples/frontal.jpg ref.json && node web/test/run_ai_e2e.js ref.json`.
-The marker-based tools below are now on `measure.html`.
+Bracket check: your bracket STL files (`brackets/central|lateral|canine.stl`) are rendered to facial-view sprites
+(`train/stl_to_sprite.py`). Each tooth is typed from the midline (central, lateral, canine), the planned bracket is drawn on
+it at real size (mm estimated from the central incisor width, 8.5 mm upper / 5.4 mm lower, or from a marker if visible), and
+a real metal bracket is found by matching the STL shape (edge NCC + edge strength). Within the tolerance (default 0.5 mm)
+the frame turns GREEN, otherwise RED with an arrow and "move x mm incisal/gingival/mesial/distal".
+Test: `node web/test/run_bracket_e2e.js` (STL bracket pasted on a real photo at 0 / 1.0 mm / 0.8 mm offsets; clean photo
+must give no detections). The marker-based tools below are now on `measure.html`.
 
 # Bracket Measure (manual, marker-based)
 

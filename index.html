@@ -38,6 +38,9 @@
   <label>Detection confidence
     <input id="conf" type="number" min="0.1" max="0.9" step="0.05" value="0.4"></label>
   <label style="display:flex;gap:8px;align-items:center"><input id="showOutline" type="checkbox" checked style="width:auto;margin:0"> Show tooth outlines</label>
+  <label style="display:flex;gap:8px;align-items:center"><input id="showGhost" type="checkbox" checked style="width:auto;margin:0"> Show planned brackets (from your STL files)</label>
+  <label>Green when the real bracket is within (mm)
+    <input id="tolMm" type="number" min="0.1" max="2" step="0.1" value="0.5"></label>
   <label>Marker size if a printed marker is in view (mm, optional, for mm values)
     <input id="markerMm" type="number" min="3" max="200" step="0.1" value="20"></label>
   <p class="small">Model trained on the Dentalai dataset (CC BY 4.0). Results are a planning aid; check every bracket.</p>
@@ -52,6 +55,7 @@
 <script src="vendor/ort/ort.wasm.min.js"></script>
 <script src="tooth.js"></script>
 <script src="toothseg.js"></script>
+<script src="bracketcheck.js"></script>
 <script src="ai.js"></script>
 </body>
 </html>

@@ -1,0 +1,23 @@
+{
+ "central": {
+  "mdWidthMm": 3.778,
+  "ogHeightMm": 3.817,
+  "thicknessMm": 1.97,
+  "png": "brackets/central.png",
+  "pxPerMm": 40
+ },
+ "lateral": {
+  "mdWidthMm": 4.029,
+  "ogHeightMm": 3.869,
+  "thicknessMm": 2.547,
+  "png": "brackets/lateral.png",
+  "pxPerMm": 40
+ },
+ "canine": {
+  "mdWidthMm": 3.947,
+  "ogHeightMm": 5.032,
+  "thicknessMm": 2.342,
+  "png": "brackets/canine.png",
+  "pxPerMm": 40
+ }
+}
