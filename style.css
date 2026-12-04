@@ -27,3 +27,5 @@ button{font:inherit;color:#fff;border:0;cursor:pointer}
 #auto{font-size:14px;font-weight:800;letter-spacing:.04em}
 #auto.armed{background:#2f7bff}
 #torch.on{background:#ffd24d;color:#000}
+#ring{position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 0 34px #fff,inset 0 0 60px 50px rgba(255,255,255,.9);z-index:1}
+#bar{z-index:2}

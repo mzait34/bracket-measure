@@ -15,22 +15,24 @@
 
   // ---------- bracket sprites (rendered from the STL files, see train/stl_to_sprite.py) ----------
   const SPR = {};
-  fetch('brackets/brackets.json').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
+  fetch('brackets/brackets.json?v=10').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
     const im = new Image(); im.onload = () => { SPR[k] = { img: im, ...m }; }; im.src = m.png;
   })).catch(() => {});
   let scales = {};
   const sprFor = t => SPR[t.type] || null;
 
   // ---------- model ----------
-  ToothSeg.load('models/tooth-seg.onnx').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
+  ToothSeg.load('models/tooth-seg.onnx?v=10').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
     .catch(e => { $('load').textContent = 'Could not load the AI model: ' + (e && e.message || e); });
 
   // ---------- sources ----------
+  let facing = 'environment';
   async function startCamera() {
     $('err').textContent = '';
     try {
-      const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
-      video.srcObject = st; await video.play(); S.demo = null; begin(); setupTorch(st);
+      if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());
+      const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      video.srcObject = st; await video.play(); S.demo = null; teeth = []; if (!S.running) begin(); setupTorch(st); $('flip').hidden = false;
     } catch (e) { $('err').textContent = 'Camera error: ' + (e && e.message || e) + '. Allow camera access (HTTPS required).'; }
   }
   function startDemo() {
@@ -47,14 +49,22 @@
     $('torch').dataset.supported = caps && 'torch' in caps ? '1' : '0';
   }
   $('torch').addEventListener('click', async () => {
-    if (!torchTrack) return;
-    try {
-      await torchTrack.applyConstraints({ advanced: [{ torch: !torchOn }] });
-      torchOn = !torchOn; $('torch').classList.toggle('on', torchOn);
-    } catch (e) {
-      $('err').textContent = ''; $('hint').textContent = 'This phone/browser does not allow the flash from a web page. Use room light or a lamp.';
+    const want = !torchOn;
+    let hw = false;
+    if (torchTrack && $('torch').dataset.supported === '1') {
+      try { await torchTrack.applyConstraints({ advanced: [{ torch: want }] }); hw = true; } catch (e) { hw = false; }
     }
+    // no LED (front camera, or Safari refuses it): light the face with a bright white screen frame instead
+    $('ring').hidden = hw || !want;
+    torchOn = want; $('torch').classList.toggle('on', torchOn);
+    if (want && !hw) note('Screen light on (this camera has no usable flash). Turn the screen brightness up.');
   });
+  $('flip').addEventListener('click', () => {
+    facing = facing === 'environment' ? 'user' : 'environment';
+    torchOn = false; $('torch').classList.remove('on'); $('ring').hidden = true; startCamera();
+  });
+  let noteUntil = 0;
+  function note(t) { $('hint').textContent = t; noteUntil = performance.now() + 4000; }
   function begin() { $('start').hidden = true; S.running = true; requestAnimationFrame(loop); }
   $('startBtn').addEventListener('click', startCamera);
   $('demoBtn').addEventListener('click', startDemo);
@@ -75,11 +85,12 @@
   const toSrc = (x, y) => [(x - S.ox) / S.s, (y - S.oy) / S.s];
 
   // ---------- detection ----------
-  let demoDone = null;
+  let demoDone = null, lastEnd = 0;
   async function runDetection() {
     if (!session || busy || held) return;
     if (S.demo && demoDone === S.demo) return;               // a still photo only needs one pass
     if (S.demo) demoDone = S.demo;
+    if (performance.now() - lastEnd < 180) return;          // leave the UI time to react to taps between runs
     busy = true;
     try {
       const sw = srcW(), sh = srcH();
@@ -91,7 +102,7 @@
       teeth = stabilise(teeth, r.teeth.filter(t => t.upper)); lastMs = r.ms; planAll(); findScale(sw, sh); checkBrackets(sw, sh);   // upper arch only
       if (selected >= teeth.length) selected = -1;
     } catch (e) { $('err').textContent = String(e && e.message || e); }
-    busy = false;
+    busy = false; lastEnd = performance.now();
   }
   const KEYS = ['incisal', 'gingival', 'mesial', 'distal'];
   function stabilise(prev, next) {
@@ -222,7 +233,7 @@
       'Teeth: ' + teeth.length + (lastMs ? ' · ' + Math.round(lastMs) + ' ms' : '') + (held ? ' · HOLD' : '') + (haveMm() ? ' · marker: mm on' : '');
     $('status').className = 'chip ' + (teeth.length ? 'ok' : 'bad');
     const clipped = teeth.filter(t => t.clipped).length;
-    if (S.running) $('hint').textContent = !teeth.length ? 'Point the camera at the teeth (frontal view).'
+    if (S.running && performance.now() > noteUntil) $('hint').textContent = !teeth.length ? 'Point the camera at the teeth (frontal view).'
       : clipped ? clipped + ' tooth/teeth look cut off (orange): the gum line is hidden. Use a retractor and good light.'
       : teeth.some(t => t.good !== null) ? teeth.filter(t => t.good).length + ' bracket(s) GREEN, ' + teeth.filter(t => t.good === false).length + ' RED. Tap a tooth for details.'
       : selected < 0 ? 'Planned bracket shown on each tooth. Tap a tooth for details.' : 'Tap another tooth, or tap outside to close.';

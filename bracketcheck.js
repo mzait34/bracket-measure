@@ -30,11 +30,15 @@
   const left = t => t.box[0], right = t => t.box[2];
 
   /** px per mm for each arch from its central incisors (null if they were not found). */
+  // Widths are not hidden by the lip (only heights are), so clipped crowns are fine here.
+  const WIDTH_MM = { upper: { central: 8.5, lateral: 6.5, canine: 7.5 }, lower: { central: 5.4, lateral: 5.9, canine: 6.9 } };
   function archScale(teeth) {
     const out = {};
     ['upper', 'lower'].forEach(a => {
-      const c = teeth.filter(t => (a === 'upper') === t.upper && t.type === 'central' && !t.clipped);
-      if (c.length) out[a] = c.reduce((s, t) => s + t.m.width, 0) / c.length / CENTRAL_MM[a];
+      for (const type of ['central', 'lateral', 'canine']) {             // best reference first
+        const c = teeth.filter(t => (a === 'upper') === t.upper && t.type === type);
+        if (c.length) { out[a] = c.reduce((s, t) => s + t.m.width, 0) / c.length / WIDTH_MM[a][type]; out[a + 'From'] = type; break; }
+      }
     });
     return out;
   }
