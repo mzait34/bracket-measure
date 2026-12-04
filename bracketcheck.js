@@ -123,7 +123,11 @@
       requires the matched area to be grey (metal). Returns {center, score, metal} or null. */
   function matchBracket(img, tooth, tmpl, opt) {
     opt = opt || {};
-    const f = opt.factor || 2, minScore = opt.minScore || 0.45, maxChroma = opt.maxChroma || 28;
+    // keep the search cheap whatever the sizes: template <= ~40 px and <= ~40000 search positions after downsampling
+    const regW = tooth.box[2] - tooth.box[0] + tmpl.w, regH = tooth.box[3] - tooth.box[1] + tmpl.h;
+    const f = Math.max(opt.factor || 2, Math.ceil(tmpl.w / 40), Math.ceil(Math.sqrt(regW * regH / 40000)));
+    const minScore = opt.minScore || 0.45, maxChroma = opt.maxChroma || 28;
+    if (regW * regH > 4e6) return null;                       // absurd size: not a tooth
     const tw = Math.floor(tmpl.w / f), th = Math.floor(tmpl.h / f);
     if (tw < 6 || th < 6) return null;
     // template (downsampled) gradient + mask

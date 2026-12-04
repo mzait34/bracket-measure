@@ -15,14 +15,14 @@
 
   // ---------- bracket sprites (rendered from the STL files, see train/stl_to_sprite.py) ----------
   const SPR = {};
-  fetch('brackets/brackets.json?v=11').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
+  fetch('brackets/brackets.json?v=12').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
     const im = new Image(); im.onload = () => { SPR[k] = { img: im, ...m }; }; im.src = m.png;
   })).catch(() => {});
   let scales = {};
   const sprFor = t => SPR[t.type] || null;
 
   // ---------- model ----------
-  ToothSeg.load('models/tooth-seg.onnx?v=11').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
+  ToothSeg.load('models/tooth-seg.onnx?v=12').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
     .catch(e => { $('load').textContent = 'Could not load the AI model: ' + (e && e.message || e); });
 
   // ---------- sources ----------
@@ -100,10 +100,19 @@
       const r = await ToothSeg.detect(session, scratch, sw, sh, { size: 512, conf: parseFloat($('conf').value) || 0.4 });
       if (shown.width !== sw || shown.height !== sh) { shown.width = sw; shown.height = sh; }
       shctx.drawImage(scratch, 0, 0);                         // show exactly the analysed frame with its overlay
-      teeth = stabilise(teeth, r.teeth.filter(t => t.upper)); lastMs = r.ms; planAll(); findScale(sw, sh); checkBrackets(sw, sh);   // upper arch only
+      teeth = stabilise(teeth, plausible(r.teeth, sw, sh).filter(t => t.upper)); lastMs = r.ms; planAll(); findScale(sw, sh); checkBrackets(sw, sh);   // upper arch only
       if (selected >= teeth.length) selected = -1;
     } catch (e) { $('err').textContent = String(e && e.message || e); }
     busy = false; lastEnd = performance.now();
+  }
+  // Remove detections that cannot be teeth: far too big for a tooth (faces, glasses), or alone and not confident.
+  function plausible(list, sw, sh) {
+    const ok = list.filter(t => (t.box[2] - t.box[0]) < 0.22 * sw && (t.box[3] - t.box[1]) < 0.3 * sh);
+    return ok.filter(t => {
+      if (t.score >= 0.6) return true;
+      const w = t.box[2] - t.box[0], c = [(t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2];
+      return ok.some(o => o !== t && Math.hypot((o.box[0] + o.box[2]) / 2 - c[0], (o.box[1] + o.box[3]) / 2 - c[1]) < 2.5 * w);
+    });
   }
   const KEYS = ['incisal', 'gingival', 'mesial', 'distal'];
   function stabilise(prev, next) {
