@@ -15,14 +15,14 @@
 
   // ---------- bracket sprites (rendered from the STL files, see train/stl_to_sprite.py) ----------
   const SPR = {};
-  fetch('brackets/brackets.json?v=14').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
+  fetch('brackets/brackets.json?v=15').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
     const im = new Image(); im.onload = () => { SPR[k] = { img: im, ...m }; }; im.src = m.png;
   })).catch(() => {});
   let scales = {};
   const sprFor = t => SPR[t.type] || null;
 
   // ---------- model ----------
-  ToothSeg.load('models/tooth-seg.onnx?v=14').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
+  ToothSeg.load('models/tooth-seg.onnx?v=15').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
     .catch(e => { $('load').textContent = 'Could not load the AI model: ' + (e && e.message || e); });
 
   // ---------- sources ----------
@@ -91,7 +91,7 @@
     if (!session || busy || held) return;
     if (S.demo && demoDone === S.demo) return;               // a still photo only needs one pass
     if (S.demo) demoDone = S.demo;
-    if (performance.now() - lastEnd < 180) return;          // leave the UI time to react to taps between runs
+    if (performance.now() - lastEnd < 40) return;           // small breather between runs (inference runs in a worker)
     busy = true;
     try {
       const sw = srcW(), sh = srcH();
@@ -197,7 +197,8 @@
     ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, S.cw, S.ch);
     if (S.mirror) { ctx.save(); ctx.translate(S.cw, 0); ctx.scale(-1, 1); }
-    ctx.drawImage(shown.width ? shown : src(), S.ox, S.oy, S.sw * S.s, S.sh * S.s);
+    const live = !S.demo && !held && video.readyState >= 2;      // live camera at full frame rate; overlay follows each analysis
+    ctx.drawImage(live ? video : (shown.width ? shown : src()), S.ox, S.oy, S.sw * S.s, S.sh * S.s);
     if (S.mirror) ctx.restore();
     teeth.forEach((t, i) => {
       const sel = i === selected;

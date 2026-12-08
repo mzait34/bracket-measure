@@ -184,7 +184,7 @@
   // ---------- browser side ----------
   let lb = null;
   async function load(url) {
-    const ort = root.ort; ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = new URL(root.ORT_WASM_PATH || 'vendor/ort/', root.location.href).href;
+    const ort = root.ort; ort.env.wasm.numThreads = 1; ort.env.wasm.proxy = !!root.Worker;   // run the model in a worker: UI never blocks ort.env.wasm.wasmPaths = new URL(root.ORT_WASM_PATH || 'vendor/ort/', root.location.href).href;
     return ort.InferenceSession.create(url, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
   }
   /** source: video / image / canvas. Returns teeth in SOURCE pixel coordinates. */
