@@ -15,14 +15,14 @@
 
   // ---------- bracket sprites (rendered from the STL files, see train/stl_to_sprite.py) ----------
   const SPR = {};
-  fetch('brackets/brackets.json?v=16').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
+  fetch('brackets/brackets.json?v=17').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
     const im = new Image(); im.onload = () => { SPR[k] = { img: im, ...m }; }; im.src = m.png;
   })).catch(() => {});
   let scales = {};
   const sprFor = t => SPR[t.type] || null;
 
   // ---------- model ----------
-  ToothSeg.load('models/tooth-seg.onnx?v=16').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
+  ToothSeg.load('models/tooth-seg.onnx?v=17').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
     .catch(e => { $('load').textContent = 'Could not load the AI model: ' + (e && e.message || e); });
 
   // ---------- sources ----------
@@ -65,7 +65,7 @@
   });
   let noteUntil = 0;
   function note(t) { $('hint').textContent = t; noteUntil = performance.now() + 4000; }
-  function begin() { $('start').hidden = true; S.running = true; requestAnimationFrame(loop); }
+  function begin() { $('start').hidden = true; S.running = true; keepAwake(); requestAnimationFrame(loop); }
   $('startBtn').addEventListener('click', () => { facing = 'environment'; startCamera(); });
   $('selfieBtn').addEventListener('click', () => { facing = 'user'; startCamera(); });
   $('demoBtn').addEventListener('click', startDemo);
@@ -277,7 +277,7 @@
     }
   }
   function label(txt, x, y, color) {
-    ctx.font = '700 11px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+    ctx.font = '700 ' + (glassesOn ? 17 : 11) + 'px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
     ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.strokeText(txt, x, y); ctx.fillStyle = color || '#fff'; ctx.fillText(txt, x, y);
     ctx.textAlign = 'start';
   }
@@ -285,9 +285,27 @@
     const s = scales.upper, name = { central: 'C', lateral: 'L', canine: 'K' }[t.type];
     if (!s || !name) return;                                   // anterior teeth only
     const g = toScreen(t.gingival), i = toScreen(t.incisal);
-    const stag = (t.alt ? 13 : 0);                              // neighbours at different heights so labels never overlap
+    const stag = (t.alt ? (glassesOn ? 20 : 13) : 0);                              // neighbours at different heights so labels never overlap
     label(name + ' ' + (t.m.width / s).toFixed(1) + '×' + (t.m.height / s).toFixed(1), g[0], g[1] - 6 - stag, '#bff4ff');  // MD × incisal-gingival
     label('B ' + (t.fromIncisalPx / s).toFixed(1), i[0], i[1] + 13 + stag, '#ffe08a');     // incisal edge -> bracket centre
+  }
+  // ---------- glasses mode: phone screen mirrored to display glasses over USB-C ----------
+  let glassesOn = false, wake = null;
+  async function keepAwake() { try { if (navigator.wakeLock && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch (e) {} }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.running) keepAwake(); });
+  $('glasses').addEventListener('click', () => {
+    glassesOn = !glassesOn; document.body.classList.toggle('glasses', glassesOn); $('banner').hidden = !glassesOn; keepAwake();
+  });
+  function updateBanner() {
+    if (!glassesOn) return;
+    const b = $('banner'), checked = teeth.filter(t => t.good !== null && t.good !== undefined);
+    const red = checked.filter(t => !t.good).sort((x, y) => Math.hypot(y.off.v, y.off.h) - Math.hypot(x.off.v, x.off.h));
+    // FDI: the camera faces the patient, so the image's left side is the patient's right (quadrant 1)
+    const nm = t => { const n = { central: 1, lateral: 2, canine: 3 }[t.type]; return n ? (t.side < 0 ? '1' : '2') + n + ' ' + t.type : 'Tooth'; };
+    if (!teeth.length) { b.className = 'idle'; b.textContent = 'Point at the teeth'; }
+    else if (red.length) { b.className = 'red'; b.textContent = '🔴 ' + nm(red[0]) + ': ' + moveText(red[0].off).replace('move the bracket ', ''); }
+    else if (checked.length) { b.className = 'green'; b.textContent = '✅ ' + checked.length + ' bracket' + (checked.length > 1 ? 's' : '') + ' in position'; }
+    else { b.className = 'idle'; b.textContent = teeth.filter(t => sprFor(t)).length + ' teeth · place the bracket'; }
   }
   function moveText(off) {
     const p = [];
@@ -334,7 +352,7 @@
   function loop() {
     if (S.running) requestAnimationFrame(loop);
     if (!S.demo && (video.readyState < 2 || !video.videoWidth)) return;
-    layout(); if (!held) runDetection(); trackMotion(); draw(); status();
+    layout(); if (!held) runDetection(); trackMotion(); draw(); status(); updateBanner();
   }
   canvas.addEventListener('click', e => {
     const p = toSrc(e.clientX, e.clientY); let best = -1, bd = Infinity;
