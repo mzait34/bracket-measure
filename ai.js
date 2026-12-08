@@ -15,23 +15,38 @@
 
   // ---------- bracket sprites (rendered from the STL files, see train/stl_to_sprite.py) ----------
   const SPR = {};
-  fetch('brackets/brackets.json?v=17').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
+  fetch('brackets/brackets.json?v=18').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
     const im = new Image(); im.onload = () => { SPR[k] = { img: im, ...m }; }; im.src = m.png;
   })).catch(() => {});
   let scales = {};
   const sprFor = t => SPR[t.type] || null;
 
   // ---------- model ----------
-  ToothSeg.load('models/tooth-seg.onnx?v=17').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
+  ToothSeg.load('models/tooth-seg.onnx?v=18').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
     .catch(e => { $('load').textContent = 'Could not load the AI model: ' + (e && e.message || e); });
 
   // ---------- sources ----------
   let facing = 'environment';
+  // camera chooser: names are only available after the first permission grant
+  async function listCameras() {
+    try {
+      const sel = $('camSel'), keep = sel.value || store.get('ai_cam', '');
+      const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+      sel.innerHTML = '<option value="">Default (back camera)</option>' + cams.map((c, i) => '<option value="' + c.deviceId + '">' + (c.label || 'Camera ' + (i + 1)) + '</option>').join('');
+      if (cams.some(c => c.deviceId === keep)) sel.value = keep;
+    } catch (e) {}
+  }
+  $('camSel').addEventListener('change', () => { store.set('ai_cam', $('camSel').value); if (S.running && !S.demo) { facing = 'environment'; startCamera(); } });
+  if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', listCameras);
+  listCameras();
   async function startCamera() {
     $('err').textContent = '';
     try {
       if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());
-      const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      const dev = $('camSel').value;
+      const v = dev && facing === 'environment' ? { deviceId: { exact: dev } } : { facingMode: { ideal: facing } };
+      const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...v, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      listCameras();
       video.srcObject = st; await video.play(); S.demo = null; teeth = []; if (!S.running) begin(); setupTorch(st); $('flip').hidden = false; $('shot').hidden = false; S.mirror = facing === 'user';
     } catch (e) { $('err').textContent = 'Camera error: ' + (e && e.message || e) + '. Allow camera access (HTTPS required).'; }
   }

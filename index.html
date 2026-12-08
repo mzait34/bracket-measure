@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
 <title>Bracket AI</title>
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 <canvas id="view"></canvas>
@@ -34,6 +34,8 @@
 
 <details id="settings">
   <summary>Settings</summary>
+  <label>Camera (choose an external USB / intraoral camera here)
+    <select id="camSel"><option value="">Default (back camera)</option></select></label>
   <label>Bracket vertical position
     <select id="vKey"><option value="incisal">Incisal third</option><option value="middle" selected>Middle</option><option value="gingival">Gingival third</option></select></label>
   <label>Bracket horizontal position
@@ -55,7 +57,7 @@
     <input id="tolMm" type="number" min="0.1" max="2" step="0.1" value="0.5"></label>
   <label>Marker size if a printed marker is in view (mm, optional, for mm values)
     <input id="markerMm" type="number" min="3" max="200" step="0.1" value="20"></label>
-  <p class="small">Version 17.</p>
+  <p class="small">Version 18.</p>
   <p class="small">Model trained on the Dentalai dataset (CC BY 4.0). Results are a planning aid; check every bracket.</p>
 </details>
 
@@ -67,13 +69,13 @@
   <button id="glasses" class="round" aria-label="Glasses mode">👓</button>
 </div>
 
-<script src="vendor/cv.js?v=17"></script>
-<script src="vendor/aruco.js?v=17"></script>
-<script src="vendor/ort/ort.wasm.min.js?v=17"></script>
-<script src="tooth.js?v=17"></script>
-<script src="toothseg.js?v=17"></script>
-<script src="bracketcheck.js?v=17"></script>
-<script src="motion.js?v=17"></script>
-<script src="ai.js?v=17"></script>
+<script src="vendor/cv.js?v=18"></script>
+<script src="vendor/aruco.js?v=18"></script>
+<script src="vendor/ort/ort.wasm.min.js?v=18"></script>
+<script src="tooth.js?v=18"></script>
+<script src="toothseg.js?v=18"></script>
+<script src="bracketcheck.js?v=18"></script>
+<script src="motion.js?v=18"></script>
+<script src="ai.js?v=18"></script>
 </body>
 </html>
