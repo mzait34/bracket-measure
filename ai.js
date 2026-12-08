@@ -15,14 +15,14 @@
 
   // ---------- bracket sprites (rendered from the STL files, see train/stl_to_sprite.py) ----------
   const SPR = {};
-  fetch('brackets/brackets.json?v=15').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
+  fetch('brackets/brackets.json?v=16').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
     const im = new Image(); im.onload = () => { SPR[k] = { img: im, ...m }; }; im.src = m.png;
   })).catch(() => {});
   let scales = {};
   const sprFor = t => SPR[t.type] || null;
 
   // ---------- model ----------
-  ToothSeg.load('models/tooth-seg.onnx?v=15').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
+  ToothSeg.load('models/tooth-seg.onnx?v=16').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
     .catch(e => { $('load').textContent = 'Could not load the AI model: ' + (e && e.message || e); });
 
   // ---------- sources ----------
@@ -82,8 +82,35 @@
     S.s = (S.demo ? Math.min : Math.max)(cw / S.sw, ch / S.sh);
     S.ox = (cw - S.sw * S.s) / 2; S.oy = (ch - S.sh * S.s) / 2;
   }
-  const toScreen = p => { const x = p[0] * S.s + S.ox, y = p[1] * S.s + S.oy; return [S.mirror ? S.cw - x : x, y]; };
-  const toSrc = (x, y) => [((S.mirror ? S.cw - x : x) - S.ox) / S.s, (y - S.oy) / S.s];
+  // shift = how far the image moved (source px) since the analysed frame; overlays follow it between model runs
+  let shift = [0, 0];
+  const eff = () => (S.demo || held ? [0, 0] : shift);
+  const toScreen = p => { const e = eff(), x = (p[0] + e[0]) * S.s + S.ox, y = (p[1] + e[1]) * S.s + S.oy; return [S.mirror ? S.cw - x : x, y]; };
+  const toSrc = (x, y) => { const e = eff(); return [((S.mirror ? S.cw - x : x) - S.ox) / S.s - e[0], (y - S.oy) / S.s - e[1]]; };
+
+  // ---------- motion tracking between model runs ----------
+  const mcv = document.createElement('canvas'), mctx = mcv.getContext('2d', { willReadFrequently: true });
+  let mref = null;
+  function setMotionRef(sw, sh) {
+    shift = [0, 0]; mref = null;
+    if (!teeth.length || S.demo) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    teeth.forEach(t => { x0 = Math.min(x0, t.box[0]); y0 = Math.min(y0, t.box[1]); x1 = Math.max(x1, t.box[2]); y1 = Math.max(y1, t.box[3]); });
+    const mx = 0.25 * (x1 - x0), my = 0.4 * (y1 - y0);
+    const roi = [Math.max(0, x0 - mx), Math.max(0, y0 - my), Math.min(sw, x1 + mx), Math.min(sh, y1 + my)];
+    const q = Math.min(1, 140 / Math.max(roi[2] - roi[0], roi[3] - roi[1]));
+    const pw = Math.max(24, Math.round((roi[2] - roi[0]) * q)), ph = Math.max(24, Math.round((roi[3] - roi[1]) * q));
+    mcv.width = pw; mcv.height = ph; mctx.drawImage(shown, roi[0], roi[1], roi[2] - roi[0], roi[3] - roi[1], 0, 0, pw, ph);
+    mref = { roi, q, pw, ph, g: Motion.toGray(mctx.getImageData(0, 0, pw, ph)) };
+  }
+  function trackMotion() {
+    if (!mref || S.demo || held || video.readyState < 2) return;
+    const { roi, q, pw, ph } = mref;
+    // look where the teeth were last seen (roi + current shift) and measure the remaining motion
+    mctx.drawImage(video, roi[0] + shift[0], roi[1] + shift[1], roi[2] - roi[0], roi[3] - roi[1], 0, 0, pw, ph);
+    const r = Motion.estimate(mref.g, Motion.toGray(mctx.getImageData(0, 0, pw, ph)), pw, ph, 8);
+    shift = [shift[0] + r.dx / q, shift[1] + r.dy / q];
+  }
 
   // ---------- detection ----------
   let demoDone = null, lastEnd = 0;
@@ -101,6 +128,7 @@
       if (shown.width !== sw || shown.height !== sh) { shown.width = sw; shown.height = sh; }
       shctx.drawImage(scratch, 0, 0);                         // show exactly the analysed frame with its overlay
       teeth = stabilise(teeth, plausible(r.teeth, sw, sh).filter(t => t.upper)); lastMs = r.ms; findScale(sw, sh); planAll(); checkBrackets(sw, sh);   // upper arch only
+      setMotionRef(sw, sh);
       if (selected >= teeth.length) selected = -1;
     } catch (e) { $('err').textContent = String(e && e.message || e); }
     busy = false; lastEnd = performance.now();
@@ -306,7 +334,7 @@
   function loop() {
     if (S.running) requestAnimationFrame(loop);
     if (!S.demo && (video.readyState < 2 || !video.videoWidth)) return;
-    layout(); if (!held) runDetection(); draw(); status();
+    layout(); if (!held) runDetection(); trackMotion(); draw(); status();
   }
   canvas.addEventListener('click', e => {
     const p = toSrc(e.clientX, e.clientY); let best = -1, bd = Infinity;
@@ -328,5 +356,19 @@
   $('hold').addEventListener('click', () => { held = !held; $('hold').textContent = held ? '▶' : '⏸'; status(); });
 
   window.__ai = { teeth: () => teeth, ready: () => !!session, select: i => { selected = i; showInfo(); }, toScreen, scales: () => scales,
-    sprites: () => SPR, matches: () => teeth.map(t => t.match ? { type: t.type, upper: t.upper, score: t.match.score, chroma: t.match.chroma, contrast: t.match.contrast, found: t.match.found } : null), useImage: im => { S.demo = im; teeth = []; } };
+    sprites: () => SPR, shift: () => shift,
+    // test hook: freeze the current camera frame, update the tracked shift on it, and run the model on that same frame
+    probe: async () => {
+      const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight; c.getContext('2d').drawImage(video, 0, 0);
+      const before = teeth.map(t => [(t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2]);
+      const { roi, q, pw, ph } = mref;
+      mctx.drawImage(c, roi[0] + shift[0], roi[1] + shift[1], roi[2] - roi[0], roi[3] - roi[1], 0, 0, pw, ph);
+      const m = Motion.estimate(mref.g, Motion.toGray(mctx.getImageData(0, 0, pw, ph)), pw, ph, 8);
+      const tracked = [shift[0] + m.dx / q, shift[1] + m.dy / q];
+      held = true;                                          // stop the loop from replacing teeth while we test
+      while (busy) await new Promise(r => setTimeout(r, 20));
+      const r = await ToothSeg.detect(session, c, c.width, c.height, { size: 512, conf: 0.4 });
+      held = false;
+      return { before, tracked, now: r.teeth.filter(t => t.upper).map(t => [(t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2]) };
+    }, matches: () => teeth.map(t => t.match ? { type: t.type, upper: t.upper, score: t.match.score, chroma: t.match.chroma, contrast: t.match.contrast, found: t.match.found } : null), useImage: im => { S.demo = im; teeth = []; } };
 })();
