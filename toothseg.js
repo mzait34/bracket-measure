@@ -190,17 +190,18 @@
   /** source: video / image / canvas. Returns teeth in SOURCE pixel coordinates. */
   async function detect(session, source, sw, sh, opt) {
     opt = opt || {};
-    const S = opt.size || 640, ort = root.ort;
+    const tStart = performance.now(), S = opt.size || 640, ort = root.ort;
     if (!lb) { lb = document.createElement('canvas'); lb.width = lb.height = S; }
     const g = lb.getContext('2d', { willReadFrequently: true });
     const r = Math.min(S / sw, S / sh), nw = Math.round(sw * r), nh = Math.round(sh * r), dx = (S - nw) / 2, dy = (S - nh) / 2;
     g.fillStyle = 'rgb(114,114,114)'; g.fillRect(0, 0, S, S); g.drawImage(source, dx, dy, nw, nh);
     const px = g.getImageData(0, 0, S, S).data, input = new Float32Array(3 * S * S), A = S * S;
     for (let i = 0; i < A; i++) { input[i] = px[i * 4] / 255; input[A + i] = px[i * 4 + 1] / 255; input[2 * A + i] = px[i * 4 + 2] / 255; }
-    const t0 = performance.now();
+    const tPre = performance.now() - tStart, t0 = performance.now();
     const res = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, S, S]) });
     const o0 = res[session.outputNames[0]], o1 = res[session.outputNames[1]];
     const N = o0.dims[2], nm = o1.dims[1], ph = o1.dims[2], pw = o1.dims[3];
+    const tRun = performance.now() - t0, t1 = performance.now();
     const dets = decode(o0.data, N, o1.data, nm, ph, pw, S, opt);
     const teeth = analyse(dets, opt);
     const back = p => [(p[0] - dx) / r, (p[1] - dy) / r];
@@ -209,7 +210,7 @@
       t.box = [...back([t.box[0], t.box[1]]), ...back([t.box[2], t.box[3]])];
       t.outline = t.outline.map(back);
     });
-    return { teeth, ms: performance.now() - t0 };
+    return { teeth, ms: performance.now() - t0, t: { pre: tPre, run: tRun, post: performance.now() - t1 } };
   }
 
   const api = { decode, maskPixels, landmarks, analyse, load, detect, iou };

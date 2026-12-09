@@ -98,6 +98,7 @@
   // ---- shape matching: find the bracket by its own outline/slot edges (template rendered from the STL) ----
   function grayOf(img, x0, y0, w, h, f) {               // box-downsampled grey, factor f
     const W = img.width, D = img.data, gw = Math.floor(w / f), gh = Math.floor(h / f), g = new Float32Array(gw * gh), C = new Float32Array(gw * gh);
+    x0 -= img.ox || 0; y0 -= img.oy || 0;                     // frame coords -> crop coords
     for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
       let s = 0, c = 0, n = 0;
       for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) {
@@ -125,7 +126,13 @@
   function matchBracket(img, tooth, tmpl, opt) {
     opt = opt || {};
     // keep the search cheap whatever the sizes: template <= ~40 px and <= ~40000 search positions after downsampling
-    const regW = tooth.box[2] - tooth.box[0] + tmpl.w, regH = tooth.box[3] - tooth.box[1] + tmpl.h;
+    let bx0 = tooth.box[0], by0 = tooth.box[1], bx1 = tooth.box[2], by1 = tooth.box[3];
+    if (opt.center && opt.radius) {                            // only near the planned position: much less work
+      bx0 = Math.max(bx0, opt.center[0] - opt.radius); bx1 = Math.min(bx1, opt.center[0] + opt.radius);
+      by0 = Math.max(by0, opt.center[1] - opt.radius); by1 = Math.min(by1, opt.center[1] + opt.radius);
+      if (bx1 <= bx0 || by1 <= by0) return null;
+    }
+    const regW = bx1 - bx0 + tmpl.w, regH = by1 - by0 + tmpl.h;
     const f = Math.max(opt.factor || 2, Math.ceil(tmpl.w / 40), Math.ceil(Math.sqrt(regW * regH / 40000)));
     const minScore = opt.minScore || 0.45, maxChroma = opt.maxChroma || 28;
     if (regW * regH > 4e6) return null;                       // absurd size: not a tooth
@@ -144,8 +151,8 @@
     let tv = 0; idx.forEach(k => tv += (Tg[k] - tm) ** 2); const ts = Math.sqrt(tv);
     if (ts < 1e-6) return null;
     // search area: the tooth box
-    const x0 = Math.floor(tooth.box[0]) - tmpl.w / 2, y0 = Math.floor(tooth.box[1]) - tmpl.h / 2;
-    const R = grayOf(img, Math.floor(x0), Math.floor(y0), Math.ceil(tooth.box[2] - tooth.box[0] + tmpl.w), Math.ceil(tooth.box[3] - tooth.box[1] + tmpl.h), f);
+    const x0 = Math.floor(bx0) - tmpl.w / 2, y0 = Math.floor(by0) - tmpl.h / 2;
+    const R = grayOf(img, Math.floor(x0), Math.floor(y0), Math.ceil(bx1 - bx0 + tmpl.w), Math.ceil(by1 - by0 + tmpl.h), f);
     const Rg = sobel(R.g, R.w, R.h);
     let best = null;
     for (let oy = 0; oy + th <= R.h; oy++) for (let ox = 0; ox + tw <= R.w; ox++) {

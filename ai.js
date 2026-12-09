@@ -8,21 +8,21 @@
   let session = null, busy = false, held = false, teeth = [], lastMs = 0, selected = -1, pxPerMm = 0, mmAt = 0;
   const store = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } },
                   set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
-  ['vKey', 'hKey', 'conf', 'markerMm', 'tolMm', 'centralMm', 'mm_central', 'mm_lateral', 'mm_canine'].forEach(id => { $(id).value = store.get('ai_' + id, $(id).value); $(id).addEventListener('change', () => { store.set('ai_' + id, $(id).value); planAll(); if (shown.width) checkBrackets(shown.width, shown.height); }); });
+  ['vKey', 'hKey', 'conf', 'markerMm', 'tolMm', 'centralMm', 'mm_central', 'mm_lateral', 'mm_canine'].forEach(id => { $(id).value = store.get('ai_' + id, $(id).value); $(id).addEventListener('change', () => { store.set('ai_' + id, $(id).value); planAll(); if (shown.width) { checkBrackets(shown.width, shown.height); while (bq) stepBrackets(); } }); });
   const markerDet = new AR.Detector({ dictionaryName: 'ARUCO_MIP_36h12' });
   const scratch = document.createElement('canvas'), sctx = scratch.getContext('2d', { willReadFrequently: true });
   const shown = document.createElement('canvas'), shctx = shown.getContext('2d');   // the frame the current teeth belong to
 
   // ---------- bracket sprites (rendered from the STL files, see train/stl_to_sprite.py) ----------
   const SPR = {};
-  fetch('brackets/brackets.json?v=18').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
+  fetch('brackets/brackets.json?v=19').then(r => r.json()).then(meta => Object.entries(meta).forEach(([k, m]) => {
     const im = new Image(); im.onload = () => { SPR[k] = { img: im, ...m }; }; im.src = m.png;
   })).catch(() => {});
   let scales = {};
   const sprFor = t => SPR[t.type] || null;
 
   // ---------- model ----------
-  ToothSeg.load('models/tooth-seg.onnx?v=18').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
+  ToothSeg.load('models/tooth-seg.onnx?v=19').then(s => { session = s; $('load').textContent = 'AI model ready.'; status(); })
     .catch(e => { $('load').textContent = 'Could not load the AI model: ' + (e && e.message || e); });
 
   // ---------- sources ----------
@@ -128,7 +128,7 @@
   }
 
   // ---------- detection ----------
-  let demoDone = null, lastEnd = 0;
+  let demoDone = null, lastEnd = 0, perf = null;
   async function runDetection() {
     if (!session || busy || held) return;
     if (S.demo && demoDone === S.demo) return;               // a still photo only needs one pass
@@ -142,8 +142,11 @@
       const r = await ToothSeg.detect(session, scratch, sw, sh, { size: 512, conf: parseFloat($('conf').value) || 0.4 });
       if (shown.width !== sw || shown.height !== sh) { shown.width = sw; shown.height = sh; }
       shctx.drawImage(scratch, 0, 0);                         // show exactly the analysed frame with its overlay
-      teeth = stabilise(teeth, plausible(r.teeth, sw, sh).filter(t => t.upper)); lastMs = r.ms; findScale(sw, sh); planAll(); checkBrackets(sw, sh);   // upper arch only
-      setMotionRef(sw, sh);
+      const T = performance.now, p0 = performance.now();
+      teeth = stabilise(teeth, plausible(r.teeth, sw, sh).filter(t => t.upper)); lastMs = r.ms;
+      const p1 = performance.now(); findScale(sw, sh); const p2 = performance.now(); planAll(); const p3 = performance.now();
+      checkBrackets(sw, sh); if (S.demo) while (bq) stepBrackets(); const p4 = performance.now(); setMotionRef(sw, sh); const p5 = performance.now();
+      perf = { ...r.t, stab: p1 - p0, marker: p2 - p1, plan: p3 - p2, brackets: p4 - p3, motionRef: p5 - p4 };   // upper arch only
       if (selected >= teeth.length) selected = -1;
     } catch (e) { $('err').textContent = String(e && e.message || e); }
     busy = false; lastEnd = performance.now();
@@ -197,19 +200,33 @@
     showInfo();
   }
   function checkBrackets(sw, sh) {
-    const img = shctx.getImageData(0, 0, sw, sh), tol = parseFloat($('tolMm').value) || 0.5;
-    teeth.forEach(t => {
+    const tol = parseFloat($('tolMm').value) || 0.5, ant = teeth.filter(t => sprFor(t) && !t.clipped);
+    if (!ant.length || !scales.upper) { teeth.forEach(t => { t.real = null; t.off = null; t.good = null; }); return; }
+    let rx0 = Infinity, ry0 = Infinity, rx1 = -Infinity, ry1 = -Infinity;
+    ant.forEach(t => { rx0 = Math.min(rx0, t.box[0]); ry0 = Math.min(ry0, t.box[1]); rx1 = Math.max(rx1, t.box[2]); ry1 = Math.max(ry1, t.box[3]); });
+    const pad = 8 * scales.upper; rx0 = Math.max(0, Math.floor(rx0 - pad)); ry0 = Math.max(0, Math.floor(ry0 - pad));
+    rx1 = Math.min(sw, Math.ceil(rx1 + pad)); ry1 = Math.min(sh, Math.ceil(ry1 + pad));
+    const crop = shctx.getImageData(rx0, ry0, rx1 - rx0, ry1 - ry0), img = { width: crop.width, height: crop.height, data: crop.data, ox: rx0, oy: ry0 };
+    // time-sliced: one tooth per animation frame, so the screen never stalls (results appear within a few frames)
+    bq = { img, list: teeth.slice(), i: 0, tol };
+  }
+  let bq = null;
+  function stepBrackets() {
+    if (!bq) return;
+    const start = performance.now();
+    while (bq && performance.now() - start < 8) {                 // ~8 ms budget per frame
+      if (bq.i >= bq.list.length) { bq = null; showInfo(); return; }
+      const t = bq.list[bq.i++];
       t.real = null; t.off = null; t.good = null;
       const s = scales.upper, sp = sprFor(t);
-      if (!s || !sp || t.clipped) return;
+      if (!s || !sp || t.clipped) continue;
       const tm = template(sp, s, t);
-      const d = BracketCheck.matchBracket(img, t, tm);
+      const d = BracketCheck.matchBracket(bq.img, t, tm, { center: t.bracket, radius: 4 * s });   // search ±4 mm around the plan
       t.match = d;
-      if (!d || !d.found) return;
+      if (!d || !d.found) continue;
       t.real = d.center; t.off = BracketCheck.offsetMm(t, d.center, s);
-      t.good = Math.abs(t.off.v) <= tol && Math.abs(t.off.h) <= tol;
-    });
-    showInfo();                                              // the panel needs the tooth type and the bracket status
+      t.good = Math.abs(t.off.v) <= bq.tol && Math.abs(t.off.h) <= bq.tol;
+    }
   }
   // bracket template = the STL sprite drawn at the image scale and the tooth's orientation (like the ghost)
   const tcv = document.createElement('canvas'), tctx = tcv.getContext('2d', { willReadFrequently: true });
@@ -223,7 +240,9 @@
     for (let i = 0; i < n * n; i++) { gray[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]; alpha[i] = d[i * 4 + 3]; }
     return { w: n, h: n, gray, alpha };
   }
+  let markerRun = 0;
   function findScale(sw, sh) {          // optional printed marker -> px per mm (approximate)
+    if (!S.demo && (markerRun++ % 5) !== 0) return;          // cheap: look for a marker every 5th run
     const dw = Math.min(960, sw), dh = Math.round(sh * dw / sw);
     const c = document.createElement('canvas'); c.width = dw; c.height = dh; const g = c.getContext('2d');
     g.drawImage(scratch, 0, 0, dw, dh);
@@ -367,7 +386,7 @@
   function loop() {
     if (S.running) requestAnimationFrame(loop);
     if (!S.demo && (video.readyState < 2 || !video.videoWidth)) return;
-    layout(); if (!held) runDetection(); trackMotion(); draw(); status(); updateBanner();
+    layout(); if (!held) runDetection(); stepBrackets(); trackMotion(); draw(); status(); updateBanner();
   }
   canvas.addEventListener('click', e => {
     const p = toSrc(e.clientX, e.clientY); let best = -1, bd = Infinity;
@@ -389,7 +408,7 @@
   $('hold').addEventListener('click', () => { held = !held; $('hold').textContent = held ? '▶' : '⏸'; status(); });
 
   window.__ai = { teeth: () => teeth, ready: () => !!session, select: i => { selected = i; showInfo(); }, toScreen, scales: () => scales,
-    sprites: () => SPR, shift: () => shift,
+    sprites: () => SPR, shift: () => shift, perf: () => perf,
     // test hook: freeze the current camera frame, update the tracked shift on it, and run the model on that same frame
     probe: async () => {
       const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight; c.getContext('2d').drawImage(video, 0, 0);
